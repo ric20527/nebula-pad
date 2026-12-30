@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Nebula</title>
+<link rel="stylesheet" href="estilo.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<nav>
+  <div class="marca"><svg viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="12.5" rx="2.5"/><path d="M12 17v3M8.5 20.5h7"/><path class="acento" d="M6.5 13.2a4 4 0 1 1 6.4-3"/></svg><b>Nebula</b></div>
+  <button data-ir="apariencia"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2-.6-1.6.3-2.8 2-2.8H18a3 3 0 0 0 3-3.2C20.8 7 17 3 12 3Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7.2" r="1"/><circle cx="15.8" cy="8.5" r="1"/></svg>Apariencia</button>
+  <button data-ir="pantallas"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="10" rx="2"/><path d="M7 4h11a3 3 0 0 1 3 3v7"/></svg>Pantallas</button>
+  <button data-ir="datos"><svg viewBox="0 0 24 24"><path d="M4 17a8.5 8.5 0 1 1 16 0"/><path d="m12 14 4-5"/></svg>Estadísticas</button>
+  <button data-ir="botones"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>Botones</button>
+  <button data-ir="brillo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>Brillo</button>
+  <div class="estado"><span id="estado" role="status">Buscando el Pad</span><button id="encender" hidden>Encender el panel</button></div>
+</nav>
+
+<main>
+  <section id="apariencia">
+    <h1>Apariencia</h1>
+    <h2>Formato</h2>
+    <div class="tarjetas" id="formatos" role="radiogroup" aria-label="Formato"></div>
+    <h2>Colores</h2>
+    <div class="tarjetas" id="temas" role="radiogroup" aria-label="Colores"></div>
+    <div id="propio" class="fila" hidden>
+      <label>Fondo <input type="color" id="fondo"></label>
+      <label>Acento <input type="color" id="acento"></label>
+      <p>El resto se calcula para que siempre se pueda leer.</p>
+    </div>
+  </section>
+
+  <section id="pantallas" hidden>
+    <h1>Pantallas</h1>
+    <p>Se recorren en este orden al tocar el Pad. Arrastralas para moverlas.</p>
+    <ol id="paginas" class="lista"></ol>
+    <label class="interruptor suelto"><input type="checkbox" id="juego"><span></span>Pasar a la pantalla de juego cuando abrís uno</label>
+  </section>
+
+  <section id="datos" hidden>
+    <h1>Estadísticas</h1>
+    <p>Lo que muestra la pantalla Computadora.</p>
+    <h2>Indicadores de arriba</h2>
+    <div class="trio">
+      <label>Izquierda<select data-ind="0"></select></label>
+      <label>Centro<select data-ind="1"></select></label>
+      <label>Derecha<select data-ind="2"></select></label>
+    </div>
+    <h2>Mitad de abajo</h2>
+    <div class="trio">
+      <label>Izquierda<select data-bloque="izquierda"></select></label>
+      <label>Derecha<select data-bloque="derecha"></select></label>
+    </div>
+  </section>
+
+  <section id="botones" hidden>
+    <h1>Botones</h1>
+    <p>Tocá uno para cambiarlo, o arrastralo para cambiarlo de lugar.</p>
+    <div id="huecos"></div>
+    <div id="editor" hidden>
+      <div class="fila"><label class="ancho">Nombre en el Pad<input type="text" id="nombre" maxlength="40" spellcheck="false"></label><button id="quitar">Quitar</button></div>
+      <label class="ancho">Programa<input type="search" id="buscar" placeholder="Buscar programa" spellcheck="false"></label>
+      <div id="programas"></div>
+    </div>
+  </section>
+
+  <section id="brillo" hidden>
+    <h1>Brillo</h1>
+    <div class="deslizadores">
+      <label>De día<input type="range" min="5" max="100" step="5" data-brillo="dia"><output></output></label>
+      <label>Desde que baja el sol<input type="range" min="5" max="100" step="5" data-brillo="noche"><output></output></label>
+      <label>De madrugada<input type="range" min="5" max="100" step="5" data-brillo="madrugada"><output></output></label>
+      <label>Al tocar, por 20 segundos<input type="range" min="5" max="100" step="5" data-brillo="tocar"><output></output></label>
+    </div>
+    <h2>Horario de madrugada</h2>
+    <div class="trio">
+      <label>Desde<select data-hora="duerme"></select></label>
+      <label>Hasta<select data-hora="despierta"></select></label>
+    </div>
+  </section>
+</main>
+
+<aside>
+  <div class="pad"><img id="vista" alt="Vista previa del Pad" width="480" height="272" draggable="false"></div>
+  <div class="paginador"><button id="antes" aria-label="Pantalla anterior">‹</button><span id="cual"></span><button id="despues" aria-label="Pantalla siguiente">›</button></div>
+  <p class="nota">Con datos de ejemplo.</p>
+  <div class="acciones">
+    <p id="aviso" role="status"></p>
+    <button id="aplicar" class="principal" disabled>Aplicar en el Pad</button>
+    <div class="par"><button id="deshacer" disabled>Deshacer cambios</button><button id="fabrica">Valores iniciales</button></div>
+  </div>
+</aside>
+</body>
+</html>
