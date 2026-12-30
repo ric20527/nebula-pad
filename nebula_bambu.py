@@ -252,13 +252,14 @@ def entero(v, otro=0):
 
 class Camara:
     """Flujo de cámara en vivo por puerto 6000 (TLS JPEG de A1/P1). Solo se conecta cuando se mira."""
+    VENCE = 8  # segundos: una foto más vieja ya no es "en vivo"
 
     def __init__(self, c):
         self.c = c
         self.imagen = None
         self.estado = ""
         self._lock = threading.Lock()
-        self._visto = 0.0
+        self._visto = self._foto_t = 0.0
         self._hilo = None
         self._detener = threading.Event()
 
@@ -268,9 +269,11 @@ class Camara:
             self._visto = time.monotonic()
             if not self._hilo or not self._hilo.is_alive():
                 self._detener.clear()
-                self.estado = "Conectando cámara…"
+                self.imagen, self.estado = None, "Conectando cámara…"
                 self._hilo = threading.Thread(target=self._bucle, daemon=True)
                 self._hilo.start()
+            if self.imagen is not None and time.monotonic() - self._foto_t > self.VENCE:
+                self.imagen, self.estado = None, "Cámara no disponible"
             return self.imagen, self.estado
 
     def cerrar(self):
@@ -308,8 +311,9 @@ class Camara:
                     except Exception:
                         continue
                     with self._lock:
-                        self.imagen = im
-                        self.estado = ""
+                        self.imagen, self.estado, self._foto_t = im, "", time.monotonic()
+                if not self._detener.is_set() and time.monotonic() - self._visto < 4.5:
+                    raise OSError("se cortó la conexión")  # avisa y espera antes de reintentar
             except Exception as e:
                 with self._lock:
                     if self.imagen is None:
@@ -324,8 +328,10 @@ class Camara:
                         pass
 
     def _leer_n(self, s, n):
-        buf = bytearray()
+        buf, llego = bytearray(), time.monotonic()
         while len(buf) < n:
+            if time.monotonic() - llego > self.VENCE:
+                raise TimeoutError("dejó de mandar imagen")  # se vuelve a conectar
             if self._detener.is_set() or time.monotonic() - self._visto >= 4.5:
                 return None
             try:
@@ -335,6 +341,7 @@ class Camara:
             if not parte:
                 return None
             buf.extend(parte)
+            llego = time.monotonic()
         return bytes(buf)
 
 

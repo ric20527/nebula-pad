@@ -12,6 +12,7 @@ except ImportError:
     ZoneInfo = None
 
 EVOLUTION = Path.home() / ".local/share/evolution/calendar"
+DIAS_ICS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 ANTICIPO = 300  # avisar 5 minutos antes del evento
 
 
@@ -56,19 +57,32 @@ def _leer_ics(ruta, ahora, limite):
     except OSError:
         return []
     eventos = []
-    bloque = None
+    bloque, bloques = None, []
     for linea in texto.splitlines():
         if linea == "BEGIN:VEVENT":
             bloque = {}
         elif linea == "END:VEVENT" and bloque is not None:
-            _agregar_evento(bloque, ahora, limite, eventos)
+            bloques.append(bloque)
             bloque = None
         elif bloque is not None and ":" in linea:
             clave, val = linea.split(":", 1)
             partes = clave.split(";")
             nombre = partes[0].upper()
-            if nombre in ("SUMMARY", "DTSTART", "DTEND", "RRULE", "STATUS", "UID"):
+            if nombre in ("SUMMARY", "DTSTART", "DTEND", "RRULE", "STATUS", "UID", "RECURRENCE-ID"):
                 bloque[nombre] = (val, partes[1:])
+            elif nombre == "EXDATE":
+                bloque.setdefault(nombre, []).append((val, partes[1:]))
+    # una repetición cambiada de hora o cancelada viene aparte: la original de esa fecha no va
+    for b in bloques:
+        if "RECURRENCE-ID" in b and "UID" in b:
+            for serie in bloques:
+                if "RRULE" in serie and serie.get("UID", ("",))[0] == b["UID"][0]:
+                    serie.setdefault("EXDATE", []).append(b["RECURRENCE-ID"])
+    for b in bloques:
+        try:
+            _agregar_evento(b, ahora, limite, eventos)
+        except (ValueError, OverflowError) as e:  # uno mal escrito no tapa a los demás
+            print("calendario: evento salteado:", e, flush=True)
     return eventos
 
 
@@ -88,37 +102,79 @@ def _agregar_evento(b, ahora, limite, salida):
     if not titulo:
         return
     uid = b.get("UID", (f"{titulo}@{inicio}",))[0]
+    if "RECURRENCE-ID" in b:
+        uid += f"#{int(inicio)}"
     rrule = b.get("RRULE", ("",))[0].upper()
     if not rrule:
         if inicio + dur >= ahora and inicio <= limite:
             salida.append(dict(uid=uid, inicio=inicio, fin=inicio + dur, titulo=titulo, todo_dia=todo_dia))
         return
-    # Recurrencia básica (DAILY / WEEKLY) para reuniones periódicas
     reglas = dict(p.split("=", 1) for p in rrule.split(";") if "=" in p)
-    freq = reglas.get("FREQ")
-    if freq not in ("DAILY", "WEEKLY"):
+    if reglas.get("FREQ") not in ("DAILY", "WEEKLY"):
         if inicio + dur >= ahora and inicio <= limite:
             salida.append(dict(uid=uid, inicio=inicio, fin=inicio + dur, titulo=titulo, todo_dia=todo_dia))
         return
-    paso = timedelta(days=int(reglas.get("INTERVAL", "1") or 1) * (7 if freq == "WEEKLY" else 1))
-    hasta = limite
-    if "UNTIL" in reglas:
-        u, _ = _parsear_fecha(reglas["UNTIL"], [])
-        if u:
-            hasta = min(hasta, u)
-    dt = datetime.fromtimestamp(inicio)
-    # Avanzar rápido si empezó hace mucho
-    if dt.timestamp() + dur < ahora:
-        dias_paso = paso.days
-        salto = max(0, int((ahora - dur - dt.timestamp()) // (dias_paso * 86400)))
-        dt += timedelta(days=salto * dias_paso)
-    for _ in range(16):
+    sin_hora, exactas = _excluidas(b.get("EXDATE", ()))
+    for dt in _repeticiones(datetime.fromtimestamp(inicio, _zona(*b["DTSTART"])), reglas, ahora - dur, limite):
         ts = dt.timestamp()
-        if ts > hasta:
-            break
-        if ts + dur >= ahora and ts <= limite:
+        if ts + dur >= ahora and ts not in exactas and dt.date() not in sin_hora:
             salida.append(dict(uid=f"{uid}#{int(ts)}", inicio=ts, fin=ts + dur, titulo=titulo, todo_dia=todo_dia))
-        dt += paso
+
+
+def _zona(valor, params):
+    """Zona horaria del evento; None es la de la PC. Los días de una serie se cuentan en esa zona."""
+    if valor.strip().endswith("Z"):
+        return timezone.utc
+    for p in params:
+        if p.upper().startswith("TZID=") and ZoneInfo:
+            try:
+                return ZoneInfo(p.split("=", 1)[1].strip('"'))
+            except Exception:
+                pass
+    return None
+
+
+def _excluidas(listas):
+    """Fechas borradas de una serie: (días enteros, momentos exactos)."""
+    dias, exactas = set(), set()
+    for valor, params in listas:
+        for v in valor.split(","):
+            ts, entero = _parsear_fecha(v, params)
+            if ts is not None:
+                dias.add(datetime.fromtimestamp(ts).date()) if entero else exactas.add(ts)
+    return dias, exactas
+
+
+def _repeticiones(primero, reglas, desde, limite):
+    """Fechas de una serie diaria o semanal entre desde y limite, según INTERVAL, BYDAY, COUNT y UNTIL."""
+    semanal = reglas["FREQ"] == "WEEKLY"
+    cada = max(1, int(reglas.get("INTERVAL") or 1))
+    dias = {DIAS_ICS.index(d[-2:]) for d in reglas.get("BYDAY", "").split(",") if d[-2:] in DIAS_ICS}
+    quedan = int(reglas["COUNT"]) if reglas.get("COUNT") else None
+    if "UNTIL" in reglas:
+        hasta, dia_entero = _parsear_fecha(reglas["UNTIL"], [])
+        if hasta is not None:
+            limite = min(limite, hasta + (86399 if dia_entero else 0))
+    base = primero
+    if semanal:
+        dias = dias or {primero.weekday()}
+        semana = DIAS_ICS.index(reglas["WKST"]) if reglas.get("WKST") in DIAS_ICS else 0
+        base -= timedelta(days=(primero.weekday() - semana) % 7)
+    paso = timedelta(days=cada * (7 if semanal else 1))
+    if quedan is None:  # sin contar repeticiones se puede saltar lo viejo
+        base += paso * max(0, int((desde - base.timestamp()) // paso.total_seconds()) - 1)
+    while base.timestamp() <= limite:
+        for n in range(7 if semanal else 1):
+            dt = base + timedelta(days=n)
+            if dt < primero or (dias and dt.weekday() not in dias):
+                continue
+            if dt.timestamp() > limite or quedan == 0:
+                return
+            if quedan is not None:
+                quedan -= 1
+            if dt.timestamp() >= desde:
+                yield dt
+        base += paso
 
 
 def descubrir_archivos(ruta_cfg=""):
