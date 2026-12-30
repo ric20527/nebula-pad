@@ -8,6 +8,15 @@ const copia = (v) => JSON.parse(JSON.stringify(v));
 const INDICADORES = { cpu: "Procesador", gpu: "Placa de video", ram: "Memoria RAM", vram: "Memoria de video", cpu_t: "Temperatura del procesador", gpu_t: "Temperatura de la placa", disco: "Disco del sistema" };
 const BLOQUES = { red: "Red", discos: "Discos", curvas: "Uso de CPU y GPU", programas: "Programas que más usan", nada: "Vacío" };
 
+/* --- idioma: en el código los textos están en español --- */
+let idioma = "es";
+const t = (texto, dato = "") => ((idioma === "en" && INGLES[texto]) || texto).replace("{}", () => dato);
+const fijos = [];               // [cómo ponerlo, texto en español] de lo que ya viene escrito en la página
+for (const n of $$("body *")) {
+  for (const h of n.childNodes) if (h.nodeType === 3 && h.data.trim()) { const [, a, x, b] = h.data.match(/^(\s*)([^]*?)(\s*)$/); fijos.push([(v) => (h.data = a + v + b), x]); }
+  for (const k of ["aria-label", "placeholder", "alt"]) if (n.getAttribute(k)) fijos.push([(v) => n.setAttribute(k, v), n.getAttribute(k)]);
+}
+
 let info, guardada, c;          // lo que ofrece el panel, lo aplicado y lo que se está editando
 let orden = [];                 // todas las pantallas, también las apagadas
 let pagina = "computadora", seccion = "apariencia", hueco = null, programas = null;
@@ -20,11 +29,13 @@ function nodo(tipo, clase, texto) {
 }
 
 function avisar(texto, mal = false) {
+  sinAplicar = false;
   $("#aviso").textContent = texto;
   $("#aviso").classList.toggle("mal", mal);
 }
 
 /* --- vista previa: siempre la última pedida, y después las miniaturas de a una --- */
+let sinAplicar = false;         // está a la vista el aviso de cambios
 let dibujando = false, falta = false;
 const hechas = new Map();       // miniaturas ya dibujadas
 let cola = [];
@@ -51,7 +62,7 @@ async function trabajar() {
         continue;
       }
       const [grupo, id, config] = cola.shift();
-      const clave = JSON.stringify([config.tema, config.formato, config.tema === "propio" && config.propio, config.indicadores, config.izquierda, config.derecha]);
+      const clave = JSON.stringify([config.idioma, config.tema, config.formato, config.tema === "propio" && config.propio, config.indicadores, config.izquierda, config.derecha]);
       if (!hechas.has(clave)) {
         if (hechas.size > 200) hechas.clear();
         hechas.set(clave, await pedir("miniatura", { config, pagina: "computadora" }));
@@ -60,7 +71,7 @@ async function trabajar() {
       if (im.src !== hechas.get(clave)) im.src = hechas.get(clave);
     }
   } catch (e) {
-    avisar("No pude dibujar la vista previa. " + e, true);
+    avisar(t("No pude dibujar la vista previa. {}", e), true);
   } finally {
     dibujando = false;
   }
@@ -77,8 +88,8 @@ function luz(v) {
 
 /** La ventana toma el color de la plantilla elegida, siempre en versión oscura. */
 function teñir() {
-  const t = info.temas.find((x) => x.id === c.tema);
-  let [fondo, acento] = t ? [rgb(t.colores[0]), rgb(t.colores[3])] : [rgb(c.propio.fondo), rgb(c.propio.acento)];
+  const tema = info.temas.find((x) => x.id === c.tema);
+  let [fondo, acento] = tema ? [rgb(tema.colores[0]), rgb(tema.colores[3])] : [rgb(c.propio.fondo), rgb(c.propio.acento)];
   while (luz(fondo) > 0.012) fondo = mezcla(fondo, [0, 0, 0], 0.15);
   while (luz(acento) < 0.3) acento = mezcla(acento, [255, 255, 255], 0.12);
   const claro = (q) => hex(mezcla(fondo, [225, 235, 255], q));
@@ -87,15 +98,15 @@ function teñir() {
 }
 
 const visibles = () => [...c.paginas, ...(c.juego ? ["juego"] : [])];
-const nombrePagina = (id) => id === "juego" ? "Juego" : info.paginas.find((p) => p.id === id).nombre;
+const nombrePagina = (id) => id === "juego" ? info.juego : info.paginas.find((p) => p.id === id).nombre;
 
 function cambio() {
   if (!visibles().includes(pagina)) pagina = c.paginas[0];
   $("#cual").textContent = nombrePagina(pagina);
   const igual = JSON.stringify(c) === JSON.stringify(guardada);
   $("#aplicar").disabled = $("#deshacer").disabled = igual;
-  if (!igual) avisar("Hay cambios sin aplicar.");
-  else if ($("#aviso").textContent === "Hay cambios sin aplicar.") avisar("");
+  if (!igual) { avisar(t("Hay cambios sin aplicar.")); sinAplicar = true; }
+  else if (sinAplicar) avisar("");
   teñir();
   redibujar();
 }
@@ -195,7 +206,7 @@ function pintarPaginas() {
     const l = nodo("label", "interruptor"), q = nodo("input");
     q.type = "checkbox";
     q.checked = puesta;
-    q.setAttribute("aria-label", "Mostrar " + nombre);
+    q.setAttribute("aria-label", t("Mostrar {}", nombre));
     q.disabled = puesta && c.paginas.length === 1; // tiene que quedar una
     q.onchange = () => {
       c.paginas = orden.filter((p) => p === id ? q.checked : c.paginas.includes(p));
@@ -205,9 +216,9 @@ function pintarPaginas() {
     };
     l.append(q, nodo("span"));
     li.append(nodo("span", "asa", "⋮⋮"), nodo("span", "titulo", nombre));
-    for (const [k, t, que] of [[-1, "↑", "Subir "], [1, "↓", "Bajar "]]) {
-      const b = nodo("button", "mover", t);
-      b.setAttribute("aria-label", que + nombre);
+    for (const [k, flecha, que] of [[-1, "↑", "Subir {}"], [1, "↓", "Bajar {}"]]) {
+      const b = nodo("button", "mover", flecha);
+      b.setAttribute("aria-label", t(que, nombre));
       b.disabled = i + k < 0 || i + k >= orden.length;
       b.onclick = () => moverPagina(i, i + k);
       li.append(b);
@@ -239,7 +250,7 @@ function pintarHuecos() {
     const n = nodo("button", b ? "hueco" : "hueco vacio");
     n.dataset.i = i;
     n.setAttribute("aria-pressed", hueco === i);
-    b ? n.append(icono(b.acceso, b.nombre), nodo("span", "", b.nombre)) : n.append(nodo("span", "", "Agregar"));
+    b ? n.append(icono(b.acceso, b.nombre), nodo("span", "", b.nombre)) : n.append(nodo("span", "", t("Agregar")));
     n.onclick = () => { hueco = i; $("#buscar").value = ""; pintarHuecos(); editar(); };
     if (b) arrastrable(n, (x, y) => {
       [c.botones[x], c.botones[y]] = [c.botones[y], c.botones[x]];
@@ -267,11 +278,11 @@ async function cargarProgramas() {
     programas = await pedir("programas");
     pintarProgramas();
   } catch (e) {
-    avisar("No pude leer los programas instalados. " + e, true);
+    avisar(t("No pude leer los programas instalados. {}", e), true);
   }
 }
 
-const llano = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const llano = (x) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const alVer = new IntersectionObserver((vistos) => {
   for (const v of vistos) if (v.isIntersecting) {
     alVer.unobserve(v.target);
@@ -292,15 +303,21 @@ function pintarProgramas() {
     alVer.observe(n);
     return n;
   }));
-  if (!hay.length) $("#programas").append(nodo("p", "", programas ? "Ningún programa coincide." : "Buscando programas"));
+  if (!hay.length) $("#programas").append(nodo("p", "", t(programas ? "Ningún programa coincide." : "Buscando programas")));
 }
 
 /* --- todo junto --- */
 function opciones(sel, lista) {
-  sel.replaceChildren(...lista.map(([v, t]) => new Option(t, v)));
+  sel.replaceChildren(...lista.map(([v, nombre]) => new Option(nombre, v)));
 }
 
-function mostrarTodo() {
+async function mostrarTodo() {
+  if (c.idioma !== info.idioma) {
+    const nuevo = await pedir("info", { idioma: c.idioma });
+    if (nuevo.idioma !== c.idioma) return; // mientras tanto se eligió otro
+    info = nuevo;
+    traducir();
+  }
   orden = [...c.paginas, ...info.paginas.map((p) => p.id).filter((p) => !c.paginas.includes(p))];
   hueco = null;
   marcar();
@@ -320,22 +337,42 @@ async function verEstado() {
   try {
     const e = await invoke("estado");
     n.className = e.conectado ? "bien" : e.servicio ? "" : "mal";
-    n.textContent = e.conectado ? "Pad conectado" : e.servicio ? "Buscando el Pad" : "Panel apagado";
+    n.textContent = t(e.conectado ? "Pad conectado" : e.servicio ? "Buscando el Pad" : "Panel apagado");
     $("#encender").hidden = e.servicio;
   } catch {
     n.className = "mal";
-    n.textContent = "Sin datos del panel";
+    n.textContent = t("Sin datos del panel");
   }
+}
+
+/** Escribe toda la ventana en el idioma elegido. */
+function traducir() {
+  idioma = c.idioma;
+  document.documentElement.lang = idioma;
+  for (const [poner, texto] of fijos) poner(t(texto));
+  const foco = $("#idiomas").contains(document.activeElement);
+  $("#idiomas").replaceChildren(...info.idiomas.map((x) => {
+    const b = nodo("button", "", x.nombre);
+    b.lang = x.id;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", x.id === idioma);
+    b.onclick = () => { c.idioma = x.id; mostrarTodo(); };
+    return b;
+  }));
+  if (foco) $("#idiomas [aria-checked=true]").focus();
+  tarjetas("#formatos", info.formatos, "formato");
+  tarjetas("#temas", [...info.temas, { id: "propio", nombre: t("A tu gusto") }], "tema");
+  for (const s of $$("[data-ind]")) opciones(s, Object.entries(INDICADORES).map(([k, x]) => [k, t(x)]));
+  for (const s of $$("[data-bloque]")) opciones(s, Object.entries(BLOQUES).map(([k, x]) => [k, t(x)]));
+  verEstado();
 }
 
 async function empezar() {
   info = await pedir("info");
   guardada = info.config;
   c = copia(guardada);
-  tarjetas("#formatos", info.formatos, "formato");
-  tarjetas("#temas", [...info.temas, { id: "propio", nombre: "A tu gusto" }], "tema");
-  for (const s of $$("[data-ind]")) { opciones(s, Object.entries(INDICADORES)); s.onchange = () => { c.indicadores[s.dataset.ind] = s.value; cambio(); }; }
-  for (const s of $$("[data-bloque]")) { opciones(s, Object.entries(BLOQUES)); s.onchange = () => { c[s.dataset.bloque] = s.value; cambio(); }; }
+  for (const s of $$("[data-ind]")) { s.onchange = () => { c.indicadores[s.dataset.ind] = s.value; cambio(); }; }
+  for (const s of $$("[data-bloque]")) { s.onchange = () => { c[s.dataset.bloque] = s.value; cambio(); }; }
   for (const s of $$("[data-hora]")) { opciones(s, [...Array(24).keys()].map((h) => [h, `${h}:00`])); s.onchange = () => { c.brillo[s.dataset.hora] = Number(s.value); cambio(); }; }
   for (const s of $$("[data-brillo]")) s.oninput = () => { c.brillo[s.dataset.brillo] = Number(s.value); s.nextElementSibling.value = s.value + " %"; cambio(); };
   for (const k of ["fondo", "acento"]) $("#" + k).oninput = (e) => { c.propio[k] = e.target.value; cambio(); };
@@ -351,30 +388,29 @@ async function empezar() {
   $("#antes").onclick = () => pasar(-1);
   $("#despues").onclick = $(".pad").onclick = () => pasar(1);
   $("#deshacer").onclick = () => { c = copia(guardada); mostrarTodo(); };
-  $("#fabrica").onclick = () => { c = copia(info.defecto); mostrarTodo(); };
+  $("#fabrica").onclick = () => { c = { ...copia(info.defecto), idioma: c.idioma }; mostrarTodo(); };
   $("#aplicar").onclick = async () => {
     $("#aplicar").disabled = true;
     try {
       guardada = await pedir("guardar", { config: c });
       c = copia(guardada);
-      mostrarTodo();
+      await mostrarTodo();
       const e = await invoke("estado");
-      avisar(e.conectado ? "Listo, ya está en el Pad." : "Guardado. El Pad lo toma cuando se conecte.");
+      avisar(t(e.conectado ? "Listo, ya está en el Pad." : "Guardado. El Pad lo toma cuando se conecte."));
     } catch (e) {
       cambio();
-      avisar("No se pudo guardar. " + e, true);
+      avisar(t("No se pudo guardar. {}", e), true);
     }
   };
   $("#encender").onclick = async () => {
-    try { await invoke("encender"); } catch (e) { avisar("No se pudo encender. " + e, true); }
+    try { await invoke("encender"); } catch (e) { avisar(t("No se pudo encender. {}", e), true); }
     verEstado();
   };
   for (const b of $$("[data-ir]")) b.onclick = () => ir(b.dataset.ir);
   addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
-  mostrarTodo();
+  await mostrarTodo();
   ir("apariencia");
-  verEstado();
   setInterval(verEstado, 5000);
 }
 
-empezar().catch((e) => avisar("No pude abrir la configuración. " + e, true));
+empezar().catch((e) => avisar(t("No pude abrir la configuración. {}", e), true));

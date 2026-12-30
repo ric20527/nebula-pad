@@ -26,6 +26,10 @@ nav > button { display: flex; align-items: center; gap: 12px; padding: 11px 12px
 nav > button:hover { color: var(--texto); background: var(--alto) !important; }
 nav > button[aria-current] { background: var(--alto); color: var(--texto); font-weight: 600; }
 nav > button[aria-current] svg { color: var(--acento); }
+.idiomas { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 0 4px 16px; padding: 3px; border-radius: 11px; background: var(--fondo); }
+.idiomas button { padding: 6px 4px; border-radius: 8px; background: none; color: var(--suave); font-size: 14px; }
+.idiomas button:hover { color: var(--texto); }
+.idiomas button[aria-checked="true"] { background: var(--acento); color: var(--sobre); font-weight: 600; }
 .estado { margin-top: auto; padding: 0 10px; font-size: 13.5px; color: var(--suave); display: grid; gap: 10px; }
 #estado::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #ffc440; }
 #estado.bien::before { background: #46d98a; }
