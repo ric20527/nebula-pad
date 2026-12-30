@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Nebula",
+  "version": "1.0.0",
+  "identifier": "uy.local.Nebula",
+  "build": { "frontendDist": "interfaz" },
+  "app": {
+    "withGlobalTauri": true,
+    "enableGTKAppId": true,
+    "windows": [{ "title": "Nebula", "width": 1240, "height": 800, "minWidth": 980, "minHeight": 640, "dragDropEnabled": false, "backgroundColor": "#0b1220" }],
+    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}
