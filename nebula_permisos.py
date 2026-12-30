@@ -1,9 +1,7 @@
-"""Avisos: muestra en el Pad que una IA espera tu respuesta en la PC. No aprueba ni rechaza nada.
-
-Llegan por dos lados: el hook de Claude y Codex (nebula_aviso.py) y, para los pedidos de
-acceso a carpetas de Codex, que no pasan por el hook, su registro de sesión.
+"""Avisos: muestra en el Pad que una IA espera tu respuesta, avisos de impresoras, calendario,
+Pomodoro, terminal (nebula_avisar.py) y notificaciones de escritorio (D-Bus), además de órdenes remotas desde la app.
 """
-import json, os, re, socket, threading, time
+import json, os, queue, re, shutil, socket, subprocess, threading, time
 from pathlib import Path
 
 from nebula_idioma import t
@@ -53,6 +51,28 @@ def lineas_desde(ruta, desde):
                 yield desde, json.loads(linea)
             except ValueError:
                 yield desde, {}
+
+
+class AvisoGeneral:
+    """Aviso genérico: terminal (nebula_avisar.py), Pomodoro, calendario o notificación de escritorio."""
+    herramienta = carpeta = ""
+
+    def __init__(self, titulo_, lineas, pie="Aviso", dura=30, tono="acento", origen=""):
+        self.titulo = visible(str(titulo_))[:60]
+        self.herramienta = visible(str(origen))[:40] if origen else ""
+        if isinstance(lineas, str):
+            lineas = [lineas] if lineas.strip() else []
+        self.lineas = [r for q in lineas for r in partir(visible(str(q)).replace("\n", " "), letra(20), 450) if r]
+        self.pie = pie
+        self._tono = tono
+        self.desde, self.visto, self.dura = time.monotonic(), None, float(dura)
+
+    @property
+    def color(self):
+        return C.AMBAR if self._tono == "ambar" else C.ROJO if self._tono == "rojo" else C.ACENTO
+
+    def respondido(self):
+        return time.monotonic() - self.desde > self.dura
 
 
 class AvisoImpresora:
@@ -125,11 +145,11 @@ def contenido(o):
 
 def fin_codex(o):
     p = o.get("payload") if isinstance(o, dict) else None
-    t = str(p.get("type")) if isinstance(p, dict) else ""
-    if t in ("task_complete", "turn_aborted"):
+    tipo = str(p.get("type")) if isinstance(p, dict) else ""
+    if tipo in ("task_complete", "turn_aborted"):
         return True
     # "Script running": el pedido sigue abierto y Codex solo dejó de esperarlo por un rato
-    return t.endswith("_call_output") and "Script running with cell ID" not in str(p.get("output"))[:200]
+    return tipo.endswith("_call_output") and "Script running with cell ID" not in str(p.get("output"))[:200]
 
 
 def pedido_codex(o):
@@ -148,8 +168,11 @@ def pedido_codex(o):
 
 
 class Permisos:
-    def __init__(self):
+    def __init__(self, avisos_escritorio=False):
         self.pendientes, self._leido = [], {}
+        self.ordenes = queue.Queue()
+        self.avisos_escritorio = bool(avisos_escritorio)
+        self._dbus_proc = None
         self.lector, self._campana = os.pipe()  # despierta al bucle del panel
         os.set_blocking(self.lector, False)
         prueba = socket.socket(socket.AF_UNIX)
@@ -166,9 +189,13 @@ class Permisos:
         s.listen(8)
         threading.Thread(target=self._aceptar, args=(s,), daemon=True).start()
         threading.Thread(target=self._vigilar, daemon=True).start()
+        threading.Thread(target=self._vigilar_escritorio, daemon=True).start()
 
     def _despertar(self):
-        os.write(self._campana, b"!")
+        try:
+            os.write(self._campana, b"!")
+        except OSError:
+            pass
 
     def _agregar(self, aviso):
         self.pendientes.append(aviso)
@@ -177,6 +204,9 @@ class Permisos:
 
     def impresora(self, *a):
         self._agregar(AvisoImpresora(*a))
+
+    def general(self, titulo_, lineas, pie="Aviso", dura=30, tono="acento", origen=""):
+        self._agregar(AvisoGeneral(titulo_, lineas, pie=pie, dura=dura, tono=tono, origen=origen))
 
     def _quitar(self, aviso):
         if aviso in self.pendientes:
@@ -198,7 +228,19 @@ class Permisos:
                     if not parte or len(datos) > 8_000_000:
                         return
                     datos += parte
-            self._agregar(Aviso(json.loads(datos)))
+            msg = json.loads(datos)
+            if isinstance(msg, dict) and msg.get("control"):
+                self.ordenes.put(msg)
+                self._despertar()
+            elif isinstance(msg, dict) and msg.get("tipo") == "aviso":
+                self.general(msg.get("titulo") or t("Aviso"),
+                             msg.get("lineas") or ([msg["texto"]] if msg.get("texto") else []),
+                             pie=msg.get("pie") or "Aviso",
+                             dura=max(5, min(600, int(msg.get("dura") or 30))),
+                             tono=msg.get("tono") or "acento",
+                             origen=msg.get("origen") or "")
+            else:
+                self._agregar(Aviso(msg))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             print("aviso:", repr(e), flush=True)
 
@@ -216,6 +258,52 @@ class Permisos:
             except OSError:
                 pass
             time.sleep(1)
+
+    def _vigilar_escritorio(self):
+        """Escucha org.freedesktop.Notifications.Notify cuando está activado en la configuración."""
+        if not shutil.which("dbus-monitor"):
+            return
+        while True:
+            if not self.avisos_escritorio:
+                time.sleep(2)
+                continue
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    ["dbus-monitor", "--session", "interface='org.freedesktop.Notifications',member='Notify'"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                self._dbus_proc = proc
+                capturando, cadenas = False, []
+                for linea in proc.stdout:
+                    if not self.avisos_escritorio:
+                        break
+                    if "member=Notify" in linea:
+                        capturando, cadenas = True, []
+                        continue
+                    if not capturando:
+                        continue
+                    m = re.match(r'\s+string "(.*)"$', linea)
+                    if m:
+                        cadenas.append(m.group(1))
+                        # Notify(app_name, replaces_id, app_icon, summary, body, ...) -> strings: [app, icon, summary, body]
+                        if len(cadenas) >= 4:
+                            app, _, resumen, cuerpo = cadenas[:4]
+                            capturando, cadenas = False, []
+                            if resumen and app.lower() not in ("nebula", "gnome-shell-volume"):
+                                self.general(resumen, [cuerpo] if cuerpo else [], pie="Notificación", dura=15, tono="acento", origen=app or t("Notificación"))
+                    elif linea.startswith(("method ", "signal ")):
+                        capturando, cadenas = False, []
+            except Exception as e:
+                print("escritorio:", e, flush=True)
+            finally:
+                if proc:
+                    try:
+                        proc.terminate()
+                        proc.wait(2)
+                    except Exception:
+                        pass
+                self._dbus_proc = None
+            time.sleep(3)
 
     def _mirar_codex(self):
         for f in CODEX.glob("*/*/*/rollout-*.jsonl"):
@@ -243,6 +331,20 @@ class Permisos:
             self._quitar(aviso)
 
 
+def enviar_mensaje(payload):
+    """Envía un mensaje JSON al panel en marcha (para CLI o app)."""
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.settimeout(2)
+        s.connect(RUTA)
+        s.sendall(json.dumps(payload, ensure_ascii=False).encode() + b"\n")
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
 def dibujar_aviso(p, a, cuantos):
     if p.f != "plano":
         p.zonas((5, 43, 475, 238))
@@ -262,10 +364,10 @@ def dibujar_aviso(p, a, cuantos):
         p.texto(466, y - 5, carpeta, letra(13), C.LINEA, "rs")
         y += 18
     lineas = a.lineas if len(a.lineas) <= LINEAS else a.lineas[:LINEAS - 1] + [t("… sigue en la PC")]
-    grande = not a.herramienta and len(lineas) <= 5  # los de impresora son cortos
+    grande = not a.carpeta and len(lineas) <= 5  # avisos cortos (impresora, Pomodoro, terminal, calendario)
     for i, renglon in enumerate(lineas):
         if grande:
             p.texto(15, y + 12 + i * 28, recortar(renglon, letra(20), 450), letra(20))
         else:
             p.texto(14, y + i * 17, renglon, mono(14))
-    p.rotulo([(235, t(a.pie), titulo(17), a.color), (0, t("tocá la pantalla para cerrar"), letra(14), C.LINEA)])
+    p.rotulo([(215, t(a.pie), titulo(15), a.color), (0, t("tocá la pantalla para cerrar"), letra(14), C.LINEA)])

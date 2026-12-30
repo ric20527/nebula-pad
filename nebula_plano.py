@@ -8,12 +8,12 @@ import colorsys, hashlib, io, json, math, sys, zipfile
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from nebula_idioma import DIAS, MESES, fecha_larga, textos
 
 W, H, S = 480, 272, 4
-VERSION = 2  # subirla si cambia el contenido de nebula_dibujos.zip
+VERSION = 4  # subirla si cambia el contenido de nebula_dibujos.zip
 UBUNTU = "/usr/share/fonts/truetype/ubuntu/UbuntuSans[wdth,wght].ttf"
 MONO = "/usr/share/fonts/truetype/ubuntu/UbuntuSansMono[wght].ttf"
 MONO_ANGOSTA = "/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf"
@@ -33,6 +33,11 @@ TEMAS = {
     "laboratorio": ("Laboratorio", "#374848", "#c6c7b8", "#f1e9d9", "#ff8a78", "#ffc65c", "#ff9d8c"),
     "vivo": ("Colores vivos", "#1a1726", "#d6d1e4", "#fffaf0", "#ff6a4a", "#ffc23d", "#ff7f8f"),
     "papel": ("Papel", "#f3eee2", "#4a586b", "#17202e", "#0068b8", "#a85f00", "#c2302a"),
+    "ambar": ("Ámbar CRT", "#080300", "#e8a038", "#ffe4a8", "#ff8c00", "#ffc400", "#ff2a00"),
+    "nord": ("Ártico", "#0b131d", "#94b4d4", "#f2f7fc", "#28d4ff", "#ffb703", "#ff2e4c"),
+    "ciber": ("Ciberpunk", "#05020c", "#b99eff", "#f7f2ff", "#00f2ff", "#ff0080", "#ff1744"),
+    "oceano": ("Océano", "#020f15", "#7ec8db", "#ebfcff", "#00f0c2", "#ffbe0b", "#ff2a55"),
+    "crema": ("Arena", "#ede2cc", "#574835", "#140f0a", "#cc3300", "#a66300", "#c41e1e"),
 }
 # id: (nombre, descripción)
 FORMATOS = {
@@ -43,6 +48,11 @@ FORMATOS = {
     "neon": ("Neón", "Trazos que brillan sobre fondo oscuro"),
     "laboratorio": ("Laboratorio", "Relojes de aguja y reglas graduadas"),
     "bloques": ("Bloques de color", "Colores plenos y números enormes"),
+    "cabina": ("Cabina HUD", "Miras en las esquinas y diales tácticos"),
+    "retro": ("VFD Retro", "Vúmetros de LEDs y barras escalonadas"),
+    "diario": ("Editorial", "Estilo impreso suizo con filetes dobles"),
+    "cristal": ("Cristal", "Tarjetas suaves, brillo sutil y píldoras"),
+    "tablero": ("Tablero", "Tacómetros deportivos con zona roja"),
 }
 BLOQUES = {"vivo": ("#dd4227", "#cf8404", "#0e9176", "#3f3f9c", "#5f57bd")}  # los demás salen del acento
 
@@ -101,12 +111,20 @@ def colores(tema, formato, propio=None):
     r = dict(zip(("FONDO", "LINEA", "TEXTO", "ACENTO", "AMBAR", "ROJO"), v))
     f, l = r["FONDO"], r["LINEA"]
     claro = luz(f) > .18
-    r["BASE"] = mezcla(f, (255, 255, 255), .55) if claro and formato == "tarjetas" else mezcla(f, l, .09) if formato == "tarjetas" else f
+    if formato == "cristal":
+        r["BASE"] = mezcla(f, (255, 255, 255), .64) if claro else mezcla(f, l, .10)
+    elif formato == "tarjetas":
+        r["BASE"] = mezcla(f, (255, 255, 255), .55) if claro else mezcla(f, l, .09)
+    elif formato in ("retro", "tablero"):
+        r["BASE"] = mezcla(f, (255, 255, 255), .4) if claro else mezcla(f, (0, 0, 0), .35)
+    else:
+        r["BASE"] = f
     if tema == "propio":
         for k, q in (("LINEA", 4.5), ("ACENTO", 3.6), ("AMBAR", 3.6), ("ROJO", 3.6)):
             r[k] = _legible_sobre(r[k], r["BASE"], q)
         l = r["LINEA"]
-    r.update(REJA=mezcla(f, l, .06), REJA2=mezcla(f, l, .13), EJE=mezcla(f, l, .42), RIEL=mezcla(r["BASE"], l, .2),
+    riel_q = .11 if (not claro and formato in ("tablero", "retro", "cabina")) else .2
+    r.update(REJA=mezcla(f, l, .05), REJA2=mezcla(f, l, .12), EJE=mezcla(f, l, .38), RIEL=mezcla(r["BASE"], l, riel_q),
              SEGUNDO=mezcla(f, l, .75) if tema == "negro" else r["AMBAR"], BOTON=mezcla(r["BASE"], l, .12), PIEZA=(mezcla(f, l, .95), mezcla(f, l, .3)) if claro else (mezcla(f, l, .36), r["TEXTO"]))
     r.update(PIE_TEXTO=r["TEXTO"], PIE_LINEA=l, TONOS=[r["BASE"]] * 5)
     if formato == "laboratorio":  # caja oscura con carteles claros
@@ -147,14 +165,15 @@ def aplicar(tema="plano", formato="plano", propio=None):
 
 @lru_cache(None)
 def letra(tam, peso=500, ancho=80):
-    if C.formato == "consola":
+    if C.formato in ("consola", "retro"):
         f = ImageFont.truetype(MONO_ANGOSTA, round(tam * .86 * S))
         f.set_variation_by_axes([min(700, peso)])
-    elif C.formato == "tarjetas":
+    elif C.formato in ("tarjetas", "tablero"):
         f = ImageFont.truetype(ANGOSTA % ("Bold" if peso >= 600 else "Regular"), round(tam * .97 * S))
     else:
         f = ImageFont.truetype(UBUNTU, tam * S)
-        f.set_variation_by_axes([ancho, 300 + (peso - 500) * .5 if C.formato == "minimo" else peso])
+        w = 90 if C.formato == "diario" else 76 if C.formato == "cabina" else ancho
+        f.set_variation_by_axes([w, 300 + (peso - 500) * .5 if C.formato == "minimo" else peso])
     return f
 
 
@@ -231,6 +250,22 @@ def _hoja():
     elif C.formato == "consola":  # renglones de pantalla vieja
         for y in range(0, H, 3):
             g.line((0, y * S, W * S, y * S), fill=C.REJA, width=S)
+    elif C.formato == "cabina":  # cruces tácticas sutiles
+        for x in range(24, W, 32):
+            for y in range(24, H, 32):
+                g.line(((x - 2) * S, y * S, (x + 2) * S, y * S), fill=C.REJA2, width=S)
+                g.line((x * S, (y - 2) * S, x * S, (y + 2) * S), fill=C.REJA2, width=S)
+    elif C.formato == "retro":  # matriz de puntos VFD
+        for y in range(2, H, 6):
+            g.line((0, y * S, W * S, y * S), fill=C.REJA, width=S)
+    elif C.formato == "cristal":  # degradado suave ambiental
+        punta = mezcla(C.FONDO, C.ACENTO, .16) if luz(C.FONDO) < .18 else mezcla(C.FONDO, C.ACENTO, .09)
+        for y in range(0, H, 2):
+            c = mezcla(punta, C.FONDO, y / H)
+            g.rectangle((0, y * S, W * S, (y + 2) * S), fill=c)
+    elif C.formato == "tablero":  # fondo técnico con trazo horizontal muy tenue
+        for y in range(0, H, 4):
+            g.line((0, y * S, W * S, y * S), fill=C.REJA, width=S)
     return im
 
 
@@ -261,7 +296,13 @@ class Plano:
     def caja(self, x0, y0, x1, y1, fondo="base", borde="linea", grosor=1.0):
         fondo = C.BASE if fondo == "base" else fondo
         borde = C.LINEA if borde == "linea" else borde
-        self._rect((x0, y0, x1, y1), 7 if self.f in ("tarjetas", "neon") else 0, fondo, borde, grosor)
+        radio = 11 if self.f == "cristal" else 7 if self.f in ("tarjetas", "neon") else 4 if self.f == "tablero" else 0
+        self._rect((x0, y0, x1, y1), radio, fondo, borde, grosor)
+
+    def _esquinas(self, x0, y0, x1, y1, largo=9, color=None, grosor=1.6):
+        c = color or C.ACENTO
+        for px, py, dx, dy in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)):
+            self.linea((px, py + dy * largo, px, py, px + dx * largo, py), c, grosor)
 
     def zonas(self, *zonas, tonos=None):
         """Reparte la página en partes. Cada formato las separa a su modo. tonos: colores para el de bloques."""
@@ -274,6 +315,27 @@ class Plano:
                 self.caja(x0, y0, x1, y1, None)
             elif self.f in ("tarjetas", "laboratorio"):
                 self._rect((x0 + 1.5 if x0 > 5 else 4, y0 + 1.5 if y0 > 5 else 4, x1 - 1.5 if x1 < 475 else 476, y1 - 1.5), 9 if self.f == "tarjetas" else 4, C.BASE, None, 0)
+            elif self.f == "cristal":
+                p = (x0 + 2 if x0 > 5 else 4, y0 + 2 if y0 > 5 else 4, x1 - 2 if x1 < 475 else 476, y1 - 2)
+                borde = mezcla(C.BASE, C.TEXTO, .24)
+                self._rect(p, 12, C.BASE, borde, 1.0)
+            elif self.f == "cabina":
+                p = (x0 + 1.5 if x0 > 5 else 5, y0 + 1.5 if y0 > 5 else 5, x1 - 1.5 if x1 < 475 else 475, y1 - 1.5)
+                self._rect(p, 0, None, C.EJE, .7)
+                self._esquinas(*p, 9, C.ACENTO, 1.5)
+            elif self.f == "retro":
+                p = (x0 + 1.5 if x0 > 5 else 4, y0 + 1.5 if y0 > 5 else 4, x1 - 1.5 if x1 < 475 else 476, y1 - 1.5)
+                self._rect(p, 3, C.BASE, C.EJE, 1.1)
+                self._rect((p[0] + 2, p[1] + 2, p[2] - 2, p[3] - 2), 2, None, C.REJA2, .7)
+            elif self.f == "diario":
+                self.linea((x0, y0, x1, y0), C.TEXTO, 1.5)
+                self.linea((x0, y1, x1, y1), C.LINEA, .8)
+                if x0 > 5:
+                    self.linea((x0, y0 + 4, x0, y1 - 4), C.EJE, .8)
+            elif self.f == "tablero":
+                p = (x0 + 2 if x0 > 5 else 4, y0 + 2 if y0 > 5 else 4, x1 - 2 if x1 < 475 else 476, y1 - 2)
+                self._rect(p, 5, C.BASE, C.EJE, 1.0)
+                self.linea((p[0] + 8, p[1] + 1, min(p[0] + 64, p[2] - 8), p[1] + 1), C.ACENTO, 2.2)
             elif self.f == "neon":
                 self._rect((x0 + 1 if x0 > 5 else 4, y0 + 1 if y0 > 5 else 4, x1 - 1 if x1 < 475 else 476, y1 - 1), 8, None, C.EJE, 1)
             elif self.f == "consola":
@@ -288,6 +350,20 @@ class Plano:
         if self.f == "bloques" and not fondo:
             self.tono = (getattr(self, "tono", -1) + 1) % 5
             self._rect((x0, y0, x1, y1), 0, C.TONOS[self.tono], color if grosor >= 2 else None, grosor)
+        elif self.f == "cabina":
+            self._rect((x0, y0, x1, y1), 0, fondo or C.BASE, C.EJE, .8)
+            self._esquinas(x0, y0, x1, y1, 7, color, max(1.4, grosor))
+        elif self.f == "diario":
+            self._rect((x0, y0, x1, y1), 0, fondo or C.BASE, color if fondo is None else color, max(1.6, grosor))
+        elif self.f == "cristal":
+            borde = color if (grosor >= 2 or fondo) else mezcla(C.BOTON, C.TEXTO, .28)
+            self._rect((x0, y0, x1, y1), 11, fondo or C.BOTON, borde, 1.1 if grosor < 2 else grosor)
+        elif self.f == "tablero":
+            self._rect((x0, y0, x1, y1), 5, fondo or C.BOTON, color if grosor >= 2 else C.EJE, grosor)
+            if not fondo:
+                self.linea((x0 + 4, y0 + 1.5, min(x0 + 26, x1 - 4), y0 + 1.5), color, 2.0)
+        elif self.f == "retro":
+            self._rect((x0, y0, x1, y1), 3, fondo or C.BOTON, color, max(1.2, grosor))
         elif self.f in ("tarjetas", "minimo", "laboratorio", "bloques") and grosor < 2:
             self._rect((x0, y0, x1, y1), {"laboratorio": 4, "bloques": 0}.get(self.f, 9), fondo or C.BOTON, None, 0)
         else:
@@ -366,6 +442,45 @@ class Plano:
             self._rect((x, y, x + largo, y + alto), alto / 2, None, C.EJE, .9)
             if q > 0:
                 self._rect((x + 1.8, y + 1.8, max(x + alto, fin) - 1.8, y + alto - 1.8), alto / 2, color, None, 0)
+        elif self.f == "cabina":  # barra táctica con marcas y cursor
+            self._rect((x, y + 1, x + largo, y + alto - 1), 0, C.RIEL, C.EJE, .7)
+            if q > 0:
+                self._rect((x + 1, y + 2, max(x + 3, fin), y + alto - 2), 0, color, None, 0)
+                self.linea((fin, y - 2, fin, y + alto + 2), C.TEXTO, 1.4)
+            for i in range(1, 5):
+                tx = x + largo * i / 5
+                self.linea((tx, y, tx, y + alto), C.BASE, .8)
+        elif self.f == "retro":  # vúmetro LED por segmentos (acento -> ámbar -> rojo)
+            n = max(8, round(largo / 7))
+            paso = largo / n
+            act = round(n * q)
+            for i in range(n):
+                lleno = i < act or (i == 0 and q > 0)
+                frac = (i + 1) / n
+                seg_c = C.ROJO if frac > .86 else C.AMBAR if frac > .7 else color
+                self._rect((x + i * paso, y, x + (i + 1) * paso - 2.0, y + alto), 1.2, seg_c if lleno else C.RIEL, None, 0)
+        elif self.f == "diario":  # barra editorial sólida con filete
+            self._rect((x, y, x + largo, y + alto), 0, C.RIEL, C.TEXTO, 1.0)
+            if q > 0:
+                self._rect((x, y, max(x + 2, fin), y + alto), 0, color, None, 0)
+        elif self.f == "cristal":  # píldora suave con punto brillante en la punta
+            self._rect((x, y, x + largo, y + alto), alto / 2, C.RIEL, mezcla(C.BASE, C.TEXTO, .2), .7)
+            if q > 0:
+                r_f = max(x + alto, fin)
+                self._rect((x, y, r_f, y + alto), alto / 2, color, None, 0)
+                self.circulo(r_f - alto / 2, y + alto / 2, max(1.5, alto * .26), C.TEXTO, None)
+        elif self.f == "tablero":  # segmentos inclinados tipo tacómetro deportivo
+            n = max(8, round(largo / 8.5))
+            paso = largo / n
+            sesgo = alto * .45
+            act = round(n * q)
+            for i in range(n):
+                lleno = i < act or (i == 0 and q > 0)
+                frac = (i + 1) / n
+                seg_c = C.ROJO if frac > .84 else C.AMBAR if frac > .72 else color
+                sx0 = x + i * paso
+                sx1 = sx0 + paso - 2.4
+                self.poligono((sx0 + sesgo, y, sx1 + sesgo, y, sx1, y + alto, sx0, y + alto), seg_c if lleno else C.RIEL)
         else:  # rayada, como el corte de una pieza
             self.caja(x, y, x + largo, y + alto)
             k = x + 2.5
@@ -424,6 +539,81 @@ class Plano:
             self.barra(cx - r - 8, cy + 38, 112, 6, pct or 0, color)
             self.texto(cx - r - 8, cy + 62, dato, chica, color_dato)
             return
+        if self.f == "diario":  # bloque tipográfico suizo
+            x0 = cx - r - 12
+            w_b = 122
+            self.linea((x0, 14, x0 + w_b, 14), color, 3.2)
+            self.texto(x0, 34, nombre.upper(), titulo(14), C.LINEA)
+            self.texto(x0, 99, n + ("%" if pct is not None and dato != "°C" else ""), titulo(54 if len(n) < 3 else 44))
+            self.barra(x0, 112, w_b, 8, pct or 0, color)
+            self.linea((x0, 126, x0 + w_b, 126), C.EJE, .7)
+            self.texto(x0 + w_b, 143, dato, chica, color_dato, "rs")
+            return
+        if self.f == "tablero":  # tacómetro deportivo con zona roja y aguja en el aro
+            cy += 4
+            r = 52
+            self.texto(cx - r - 12, 26, nombre, titulo(16), C.LINEA)
+            self.circulo(cx, cy, r, C.BASE, C.EJE, 1.4)
+            # ticks radiales + zona roja 80..100%
+            for i in range(25):
+                a = math.radians(135 + 270 * i / 24)
+                rojo = i >= 19
+                largo_t = 7 if i % 4 == 0 else 4
+                self.linea((cx + (r - 3) * math.cos(a), cy + (r - 3) * math.sin(a),
+                            cx + (r - 3 - largo_t) * math.cos(a), cy + (r - 3 - largo_t) * math.sin(a)),
+                           C.ROJO if rojo else C.LINEA, 1.3 if i % 4 == 0 else .8)
+            self.arco(cx, cy, r - 1.5, 351, 405, C.ROJO, 2.8)
+            self.arco(cx, cy, r - 11, 135, 405, C.RIEL, 7)
+            if q:
+                self.arco(cx, cy, r - 11, 135, 135 + max(2, 270 * q), color, 7)
+                ang = math.radians(135 + 270 * q)
+                self.linea((cx + (r - 22) * math.cos(ang), cy + (r - 22) * math.sin(ang),
+                            cx + (r - 2) * math.cos(ang), cy + (r - 2) * math.sin(ang)), C.TEXTO, 2.4)
+            self.texto(cx, cy + 2, n, titulo(38 if len(n) < 3 else 32), C.TEXTO, "mm")
+            self.texto(cx, cy + r - 8, dato, chica, color_dato, "ms")
+            return
+        if self.f == "cabina":  # dial HUD táctico con marcas cardinales
+            cy += 4
+            self.texto(cx - r - 12, 27, nombre, titulo(16), C.ACENTO)
+            self.circulo(cx, cy, r + 2, None, C.EJE, .8)
+            for i in range(12):
+                if i == 3:
+                    continue  # deja libre el dato inferior
+                a = math.radians(i * 30)
+                self.linea((cx + (r + 2) * math.cos(a), cy + (r + 2) * math.sin(a),
+                            cx + (r - 4) * math.cos(a), cy + (r - 4) * math.sin(a)), C.LINEA if i % 3 == 0 else C.EJE, 1.1 if i % 3 == 0 else .7)
+            self.arco(cx, cy, r - 7, 135, 405, C.RIEL, 6)
+            if q:
+                self.arco(cx, cy, r - 7, 135, 135 + max(2, 270 * q), color, 6)
+            self._esquinas(cx - 24, cy - 19, cx + 24, cy + 19, 5, C.EJE, 1.0)
+            self.texto(cx, cy + 1, n, titulo(34), C.TEXTO, "mm")
+            self.texto(cx, cy + r - 3, dato, chica, color_dato, "ms")
+            return
+        if self.f == "retro":  # aro de 24 LEDs con color progresivo
+            cy += 4
+            self.texto(cx - r - 12, 27, nombre, titulo(16), C.LINEA)
+            act = round(24 * q)
+            for i in range(24):
+                a = 135 + i * 11.25
+                lleno = i < act or (i == 0 and q > 0)
+                led_c = C.ROJO if i >= 20 else C.AMBAR if i >= 16 else color
+                self.arco(cx, cy, r, a + 1.5, a + 8.5, led_c if lleno else C.RIEL, 8.5)
+            self.texto(cx, cy + 1, n, titulo(34), C.TEXTO, "mm")
+            self.texto(cx, cy + r - 3, dato, chica, color_dato, "ms")
+            return
+        if self.f == "cristal":  # halo suave + píldora inferior
+            cy += 2
+            self.texto(cx - r - 12, 27, nombre, titulo(16), C.LINEA)
+            self.circulo(cx, cy, r - 1, mezcla(C.BASE, C.FONDO, .25), mezcla(C.BASE, C.TEXTO, .18), 1.0)
+            self.arco(cx, cy, r - 4, 135, 405, C.RIEL, 8, True)
+            if q:
+                self.arco(cx, cy, r - 4, 135, 135 + max(2, 270 * q), color, 8, True)
+            self.texto(cx, cy - 2, n, titulo(35), C.TEXTO, "mm")
+            if dato:
+                w_p = max(46, ancho(dato, chica) + 16)
+                self._rect((cx - w_p / 2, cy + r - 16, cx + w_p / 2, cy + r + 3), 9, C.BOTON, mezcla(C.BASE, C.TEXTO, .22), .8)
+                self.texto(cx, cy + r - 6, dato, chica, color_dato, "mm")
+            return
         self.texto(cx - r - 14, 28, nombre, titulo(17))
         if self.f == "plano":
             self.linea((cx - r - 10, cy, cx + r + 10, cy), C.EJE, .7)
@@ -434,8 +624,10 @@ class Plano:
             self.circulo(cx, cy, r - 12.5, "base")
             if dato:
                 x, y = cx + r * .67, cy + r * .74
-                self.linea((x, y, x + 10, y + 13, x + 14 + ancho(dato, chica), y + 13))
-                self.texto(x + 12, y + 10, dato, chica, color_dato)
+                f_d = entra(dato, 14, max(36, 469 - (x + 12)), lambda tam: letra(tam, 600))
+                fin_d = min(471, x + 14 + ancho(dato, f_d))
+                self.linea((x, y, x + 10, y + 13, fin_d, y + 13))
+                self.texto(x + 12, y + 10, dato, f_d, color_dato)
         else:
             cy += 4
             if self.f == "consola":
@@ -452,25 +644,46 @@ class Plano:
 
     def curva(self, x, y, largo, alto, valores, tope, color, grosor=1.5):
         n = len(valores) - 1
+        if self.f == "retro" and grosor > 1.4:  # histograma digital escalonado
+            paso = largo / max(1, len(valores) // 2)
+            for i in range(0, len(valores), 2):
+                h_b = alto * min(1, valores[i] / tope)
+                if h_b > 1:
+                    bx = x + (i // 2) * paso
+                    self._rect((bx, y + alto - h_b, bx + paso - 1.5, y + alto), 0, color, None, 0)
+            return
+        if self.f in ("cabina", "tablero") and grosor > 1.4:
+            for k in (.25, .5, .75):
+                self.linea((x, y + alto * k, x + largo, y + alto * k), C.EJE, .5)
         p = [q for i, v in enumerate(valores) for q in (x + largo * i / n, y + alto * (1 - min(1, v / tope)))]
-        if self.f == "tarjetas" and grosor > 1.4:  # relleno suave debajo
-            self.poligono(p + [x + largo, y + alto, x, y + alto], mezcla(C.BASE, color, .25))
+        if self.f in ("tarjetas", "cristal") and grosor > 1.4:  # relleno suave debajo
+            self.poligono(p + [x + largo, y + alto, x, y + alto], mezcla(C.BASE, color, .28 if self.f == "cristal" else .25))
         self.linea(p, color, grosor)
 
     def rotulo(self, celdas, x=5):
         """Datos al pie: [(ancho, texto, letra, color)]; el último llega hasta el borde."""
-        if self.f in ("plano", "consola"):
-            self._rect((5, PIE, 475, 267), 0, C.BASE, C.LINEA if self.f == "plano" else C.EJE, 1 if self.f == "plano" else .8)
+        if self.f in ("plano", "consola", "retro", "cabina"):
+            borde = C.LINEA if self.f == "plano" else C.EJE
+            self._rect((5, PIE, 475, 267), 3 if self.f == "retro" else 0, C.BASE, borde, 1 if self.f == "plano" else .8)
+            if self.f == "cabina":
+                self._esquinas(5, PIE, 475, 267, 6, C.ACENTO, 1.3)
+        elif self.f == "diario":
+            self.linea((5, PIE, 475, PIE), C.TEXTO, 1.8)
+            self.linea((5, PIE + 3, 475, PIE + 3), C.LINEA, .7)
+        elif self.f == "tablero":
+            self._rect((4, PIE + 1, 476, 268), 4, C.BASE, C.EJE, .9)
+            self.linea((12, PIE + 1.5, 92, PIE + 1.5), C.ACENTO, 2.0)
         for i, (largo, t, f, color) in enumerate(celdas):
             fin = 475 if i == len(celdas) - 1 else x + largo
             if self.f == "laboratorio":  # sobre la caja oscura
                 color = {C.TEXTO: C.PIE_TEXTO, C.LINEA: C.PIE_LINEA}.get(color) or _legible_sobre(color or C.PIE_TEXTO, C.FONDO, 4.5)
                 if i:
                     self.linea((x, PIE + 8, x, 262), mezcla(C.FONDO, C.PIE_TEXTO, .3))
-            if self.f == "tarjetas":
-                self._rect((x + 1.5 if i else 4, PIE + 1.5, fin - 1.5 if fin < 475 else 476, 268), 8, C.BASE, None, 0)
-            elif i and self.f in ("plano", "consola"):
-                self.linea((x, PIE, x, 267), C.LINEA if self.f == "plano" else C.EJE)
+            if self.f in ("tarjetas", "cristal"):
+                borde = mezcla(C.BASE, C.TEXTO, .22) if self.f == "cristal" else None
+                self._rect((x + 1.5 if i else 4, PIE + 1.5, fin - 1.5 if fin < 475 else 476, 268), 10 if self.f == "cristal" else 8, C.BASE, borde, .9 if borde else 0)
+            elif i and self.f in ("plano", "consola", "retro", "cabina", "diario", "tablero"):
+                self.linea((x, PIE + (4 if self.f == "diario" else 0), x, 267), C.LINEA if self.f == "plano" else C.EJE)
             self.texto((x + fin) / 2, 253, recortar(t, f, fin - x - 10), f, color, "mm")
             x = fin
 
@@ -484,12 +697,15 @@ class Plano:
             x, y = 455 + 8 * math.cos(a), 22 + 8 * math.sin(a)
             self.poligono((x - 6, y - 2, x + 2.5, y - 5, x + 2, y + 4), giro)
         im = self.im.reduce(S)
-        if self.f == "neon" and luz(C.FONDO) < .18:  # resplandor alrededor de lo que brilla, sin lavar íconos ni botones llenos
+        if self.f in ("neon", "retro") and luz(C.FONDO) < .18:  # resplandor alrededor de lo que brilla, sin lavar íconos ni botones llenos
             brillo = ImageChops.subtract(im, Image.new("RGB", im.size, C.FONDO))
             zonas = [tuple(round(v) for v in z) for z in self.opacos]
             for z in zonas:
                 brillo.paste((0, 0, 0), z)
-            brillo = brillo.filter(ImageFilter.GaussianBlur(5)).point(lambda v: v * 4 // 5)
+            if self.f == "neon":
+                brillo = brillo.filter(ImageFilter.GaussianBlur(5)).point(lambda v: v * 4 // 5)
+            else:
+                brillo = brillo.filter(ImageFilter.GaussianBlur(2.5)).point(lambda v: v // 3)
             for z in zonas:
                 brillo.paste((0, 0, 0), z)
             im = ImageChops.add(im, brillo)
@@ -586,8 +802,18 @@ def fondo_reloj(p):
 
 def identidad(cfg):
     """Cambia si hay que volver a mandarle los dibujos al Pad."""
-    v = [VERSION, textos(cfg["idioma"]), cfg["tema"], cfg["formato"], cfg["brillo"], colores(cfg["tema"], cfg["formato"], cfg["propio"])]
+    v = [VERSION, textos(cfg["idioma"]), cfg["tema"], cfg["formato"], cfg["brillo"], cfg.get("pad"), colores(cfg["tema"], cfg["formato"], cfg["propio"])]
     return hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()[:16]
+
+
+_GAMMA_PAD = [min(255, round(255 * ((i / 255.0) ** 1.45))) for i in range(256)] * 3
+
+
+def calibrar_pad(im):
+    """Compensa el bajo contraste y gama lavada del LCD TN del Nebula Pad."""
+    im = im.convert("RGB").point(_GAMMA_PAD)
+    im = ImageEnhance.Contrast(im).enhance(1.15)
+    return ImageEnhance.Color(im).enhance(1.75)
 
 
 def generar(destino, cfg):
@@ -601,11 +827,14 @@ def generar(destino, cfg):
             b = io.BytesIO()
             im.save(b, "PNG")
             z.writestr(nombre + ".png", b.getvalue())
-        png("fondo", p.lista())
+        png("fondo", calibrar_pad(p.lista()))
         for tipo in sorted({t for _, t in CODIGOS.values()}):
             for dia in (True, False):
                 png(f"{tipo}_{int(dia)}", icono(tipo, dia).reduce(S))
-        indice = dict(id=identidad(cfg), textos=textos(cfg["idioma"]), brillo=cfg["brillo"], colores={k: getattr(C, k) for k in ("TEXTO", "LINEA", "ACENTO", "PIE_TEXTO", "PIE_LINEA")}, tam={})
+        pad = cfg.get("pad") or {}
+        indice = dict(id=identidad(cfg), textos=textos(cfg["idioma"]), brillo=cfg["brillo"],
+                      pad=dict(ciudad=pad.get("ciudad", ""), lat=pad.get("lat"), lon=pad.get("lon"), mac=pad.get("mac", "")),
+                      colores={k: getattr(C, k) for k in ("BASE", "TEXTO", "LINEA", "ACENTO", "AMBAR", "PIE_TEXTO", "PIE_LINEA")}, tam={})
         normales = "".join(map(chr, range(32, 127))) + "áéíóúñüÁÉÍÓÚÑ°·…"
         for nombre, f in letras_reloj().items():
             tam = math.ceil(f.size / S)

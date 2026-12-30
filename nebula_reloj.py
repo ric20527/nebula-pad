@@ -1,8 +1,13 @@
-"""Corre en el Nebula Pad sin depender de la PC: muestra un reloj propio y,
-cuando la PC se conecta, los cuadros que ella manda.
+"""Corre en el Nebula Pad sin depender de la PC: muestra un reloj propio (con clima, pronóstico y
+botón Wake-on-LAN para encender la PC) y, cuando la PC se conecta, los cuadros que ella manda.
 
-Botón de arriba a la derecha, mantenido casi un segundo: gira la imagen 180°. Otro toque: avisa a la PC dónde fue ("T x y"). Dedo apoyado 3 s: sale y vuelve la interfaz de Creality.
-Con --fijo (instalado en el arranque) corre en primer plano y ese gesto lo reinicia.
+Gestos en la pantalla:
+- Toque: avisa a la PC ("T x y"); sin PC, permite ver pronóstico o encender la PC por WoL.
+- Deslizar izquierda / derecha: cambia de pantalla en la PC ("S L" / "S R").
+- Deslizar arriba / abajo: sube o baja el brillo rápido; deslizar fuerte hacia abajo apaga la pantalla (un toque la despierta).
+- Botón de arriba a la derecha, mantenido casi un segundo: gira la imagen 180°.
+- Dedo apoyado 3 s sin mover: sale y vuelve la interfaz de Creality (con --fijo, reinicia).
+
 Escucha solo en 127.0.0.1; la PC entra por el túnel SSH. No cambia el arranque.
 """
 import fcntl, io, json, math, mmap, os, select, signal, socket, struct, subprocess, sys, time, zipfile, zlib
@@ -21,6 +26,7 @@ GIRAR = BASE + "/nebula_girar"  # si existe, la imagen va dada vuelta 180°
 ZONA_GIRAR = (415, 52)  # el botón responde con x mayor e y menor que esto
 REBOTE = 0.1  # segundos: si el dedo vuelve antes, es el mismo toque
 MANTENER = 0.7  # segundos apretado para girar; un toque corto ahí es un toque común
+SWIPE_X, SWIPE_Y = 65, 55
 PAUSAR = ("Monitor", "display-server", "wifi-server")
 DIAS = "lunes martes miércoles jueves viernes sábado domingo".split()
 MESES = ("enero febrero marzo abril mayo junio julio agosto setiembre "
@@ -29,7 +35,9 @@ MESES = ("enero febrero marzo abril mayo junio julio agosto setiembre "
 # Brillo, en %: de día, desde que se pone el sol y de madrugada. Un toque lo sube por un rato.
 # Se cambia desde la app de la PC, que lo manda junto con los dibujos.
 BRILLO = dict(dia=100, noche=50, madrugada=25, tocar=70, duerme=23, despierta=7)
+PAD_CFG = dict(ciudad=CIUDAD, lat=float(LAT), lon=float(LON), mac="")
 SUBIDO = 20  # segundos
+MANUAL_DURA = 600  # segundos que se mantiene el brillo ajustado con gesto
 
 
 def salir(*_):
@@ -54,14 +62,35 @@ def mi_ip():
         s.close()
 
 
+def mandar_wol(mac):
+    """Envía un paquete mágico Wake-on-LAN por broadcast UDP."""
+    limpia = mac.replace(":", "").replace("-", "").strip()
+    if len(limpia) != 12:
+        return False
+    try:
+        paquete = b"\xff" * 6 + bytes.fromhex(limpia) * 16
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            for puerto in (9, 7):
+                s.sendto(paquete, ("255.255.255.255", puerto))
+        finally:
+            s.close()
+        print("WoL enviado a", mac, flush=True)
+        return True
+    except Exception as e:
+        print("WoL:", e, flush=True)
+        return False
+
+
 def hay_sol(t):
     """¿El sol está sobre el horizonte acá? Cálculo aproximado, sin internet."""
     g = time.gmtime(t)
     a = 2 * math.pi * (g.tm_yday - 81) / 365
     decl = math.radians(23.44) * math.sin(a)
     corr = 9.87 * math.sin(2 * a) - 7.53 * math.cos(a) - 1.5 * math.sin(a)  # minutos
-    angulo = math.radians(15 * (g.tm_hour + g.tm_min / 60.0 + corr / 60 + LON / 15.0 - 12))
-    lat = math.radians(LAT)
+    angulo = math.radians(15 * (g.tm_hour + g.tm_min / 60.0 + corr / 60 + PAD_CFG["lon"] / 15.0 - 12))
+    lat = math.radians(PAD_CFG["lat"])
     return math.sin(lat) * math.sin(decl) + math.cos(lat) * math.cos(decl) * math.cos(angulo) > math.sin(math.radians(-0.83))
 
 
@@ -91,28 +120,69 @@ class Brillo:
             except (OSError, ValueError):
                 pass
         self.ahora, self.hasta, self.revisado = None, 0, 0
+        self.manual, self.manual_hasta = None, 0
+        self.apagado = False
 
-    def poner(self, pct):
+    def poner(self, pct, permitir_cero=False):
         for ruta, tope in self.luces:
             try:
+                val = 0 if (permitir_cero and pct <= 0) else max(1, tope * pct // 100)
                 with open(ruta, "w") as f:
-                    f.write(str(max(1, tope * pct // 100)))
+                    f.write(str(val))
             except OSError:
                 pass
         self.ahora = pct
 
-    def tocar(self):
+    def dormir(self):
+        self.apagado = True
+        self.manual = None
+        self.poner(0, permitir_cero=True)
+
+    def despertar(self):
+        self.apagado = False
+        self.manual = None
         self.hasta = time.monotonic() + SUBIDO
+        ideal = brillo_ideal(time.time(), True) or BRILLO["dia"]
+        self.poner(ideal)
+
+    def ajustar(self, delta):
+        """Sube o baja el brillo con gesto vertical; bajar del mínimo apaga la pantalla."""
+        if self.apagado and delta > 0:
+            self.despertar()
+            return
+        base = self.ahora if self.ahora is not None else (brillo_ideal(time.time(), False) or BRILLO["dia"])
+        nuevo = base + delta
+        if delta < 0 and (base <= 10 or nuevo <= 0):
+            self.dormir()
+            return
+        nuevo = max(5, min(100, nuevo))
+        self.apagado = False
+        self.manual = nuevo
+        self.manual_hasta = time.monotonic() + MANUAL_DURA
+        self.poner(nuevo)
+
+    def tocar(self):
+        if self.apagado:
+            return
+        self.hasta = time.monotonic() + SUBIDO
+        if self.manual is not None and time.monotonic() < self.manual_hasta:
+            return
         ideal = brillo_ideal(time.time(), True)
         if ideal and (self.ahora is None or self.ahora < ideal):
             self.poner(ideal)
 
     def seguir(self):
         """Se llama seguido: acerca el brillo de a poco, para que no salte."""
+        if self.apagado:
+            return
         m = time.monotonic()
         if m - self.revisado < 0.4:
             return
         self.revisado = m
+        if self.manual is not None:
+            if m < self.manual_hasta:
+                return
+            self.manual = None
         ideal = brillo_ideal(time.time(), m < self.hasta)
         if ideal and ideal != self.ahora:
             if self.ahora is None:
@@ -136,6 +206,13 @@ class Dibujos:
         self.color = {k: tuple(v) for k, v in self.letras["colores"].items()}
         reloj(*PRUEBA, dibujos=self)  # si algo falta, falla acá y sigue el anterior
         BRILLO.update({k: int(v) for k, v in self.letras["brillo"].items() if k in BRILLO})
+        pad = self.letras.get("pad") or {}
+        if pad.get("ciudad"):
+            PAD_CFG["ciudad"] = str(pad["ciudad"])
+        if isinstance(pad.get("lat"), (int, float)) and isinstance(pad.get("lon"), (int, float)):
+            PAD_CFG["lat"], PAD_CFG["lon"] = float(pad["lat"]), float(pad["lon"])
+        if isinstance(pad.get("mac"), str):
+            PAD_CFG["mac"] = pad["mac"].strip().upper()
 
     def renovado(self):
         """Los dibujos nuevos si la PC mandó otros; si no, None."""
@@ -169,24 +246,45 @@ class Dibujos:
             x += avance
 
 
-PRUEBA = ("12:34", 1, 1, 0, "", (20, 0, True, 10, 30, 50))
+PRUEBA = ("12:34", 1, 1, 0, "", (20, 0, True, 10, 30, 50), None, False, False)
 
 
-def reloj(hora, dia, mes, semana, ip, clima, dibujos=None):
+def _dia_semana_iso(fecha_iso):
+    try:
+        tm = time.strptime(fecha_iso, "%Y-%m-%d")
+        return tm.tm_wday
+    except ValueError:
+        return 0
+
+
+def reloj(hora, dia, mes, semana, ip, clima, pronostico=None, ver_pronostico=False, wol_activo=False, dibujos=None):
     dibujos = dibujos or DIBUJOS
     t = dibujos.t
     TEXTO, LINEA, ACENTO = (dibujos.color[k] for k in ("TEXTO", "LINEA", "ACENTO"))
+    BASE_C = dibujos.color.get("BASE", (7, 40, 80))
     im = dibujos.im["fondo"].copy()
     g = ImageDraw.Draw(im)
     hay = hora != "--:--"
     fecha = t("{0} {1} de {2}").format(t(DIAS[semana]), dia, t(MESES[mes - 1])) if hay else t("buscando la hora")
     dibujos.texto(im, 146, 112, hora, "hora", TEXTO, True)
     dibujos.texto(im, 146, 150, fecha, "fecha", ACENTO, True)
-    if hay:  # cuánto pasó del día
+    if ver_pronostico and pronostico:
+        g.rectangle((8, 173, 472, 235), fill=BASE_C)
+        for i, (fecha_iso, codigo, mini, maxi, lluvia) in enumerate(pronostico[:3]):
+            x0 = 14 + i * 154
+            nom = t(DIAS[_dia_semana_iso(fecha_iso)])[:3].capitalize()
+            _, tipo = CODIGOS.get(codigo, ("sin datos", "nube"))
+            ic = dibujos.im["%s_1" % tipo].resize((30, 28), Image.LANCZOS)
+            im.paste(ic, (x0, 186), ic)
+            dibujos.texto(im, x0 + 36, 198, nom, "medio", ACENTO)
+            dibujos.texto(im, x0 + 36, 217, "%d°/%d°" % (mini, maxi), "chico", TEXTO)
+            if lluvia is not None:
+                dibujos.texto(im, x0 + 106, 217, "%d%%" % lluvia, "chico", LINEA)
+    elif hay:  # cuánto pasó del día
         x = 18 + 444 * (int(hora[:2]) * 60 + int(hora[3:])) // 1440
         g.rectangle((18, 188, x, 190), fill=ACENTO)
         g.polygon([(x - 6, 180), (x + 6, 180), (x, 195)], fill=TEXTO)
-    dibujos.texto(im, 300, 28, CIUDAD, "medio", TEXTO)
+    dibujos.texto(im, 300, 28, PAD_CFG["ciudad"], "medio", TEXTO)
     if clima:
         temp, codigo, de_dia, mini, maxi, lluvia = clima
         texto, tipo = CODIGOS.get(codigo, ("sin datos", "nube"))
@@ -200,7 +298,11 @@ def reloj(hora, dia, mes, semana, ip, clima, dibujos=None):
     else:
         dibujos.texto(im, 300, 80, t("sin datos del clima"), "chico", LINEA)
     dibujos.texto(im, 62, 258, "Nebula Pad", "medio", dibujos.color["PIE_TEXTO"], True)
-    dibujos.texto(im, 225, 258, t("PC sin conectar"), "chico", dibujos.color["PIE_TEXTO"], True)
+    if PAD_CFG["mac"]:
+        centro = t("Encendiendo PC…") if wol_activo else t("Encender PC")
+        dibujos.texto(im, 225, 258, centro, "medio", ACENTO if not wol_activo else dibujos.color.get("AMBAR", ACENTO), True)
+    else:
+        dibujos.texto(im, 225, 258, t("PC sin conectar"), "chico", dibujos.color["PIE_TEXTO"], True)
     dibujos.texto(im, 402, 258, ip or t("sin WiFi"), "chico", dibujos.color["PIE_LINEA"], True)
     return im.convert("RGBA").tobytes("raw", "BGRA")
 
@@ -208,10 +310,12 @@ def reloj(hora, dia, mes, semana, ip, clima, dibujos=None):
 DIBUJOS = Dibujos(BASE + "/nebula_dibujos.zip")
 
 
-def datos_reloj(clima=None):
+def datos_reloj(clima=None, ver_pronostico=False, wol_activo=False):
     t = time.localtime()
+    dias = clima.pronostico()[0] if clima else None
     # al encender no hay hora hasta que llega por internet
-    return (time.strftime("%H:%M", t) if t.tm_year > 2024 else "--:--", t.tm_mday, t.tm_mon, t.tm_wday, mi_ip(), clima and clima.actual())
+    return (time.strftime("%H:%M", t) if t.tm_year > 2024 else "--:--", t.tm_mday, t.tm_mon, t.tm_wday,
+            mi_ip(), clima and clima.actual(), tuple(dias) if dias else None, ver_pronostico, wol_activo)
 
 
 def calibracion():
@@ -219,13 +323,31 @@ def calibracion():
         return [int(v) for v in f.read().split()[:7]]
 
 
-def a_pixel(cal, puntos, girada):
-    """Punto medio del toque, en píxeles de la imagen tal como se la ve."""
-    xs, ys = (sorted(p[i] for p in puntos) for i in (0, 1))
-    x, y = xs[len(xs) // 2], ys[len(ys) // 2]
+def _a_px(cal, x, y, girada):
     px = (cal[0] * x + cal[1] * y + cal[2]) // cal[6]
     py = (cal[3] * x + cal[4] * y + cal[5]) // cal[6]
     return (W - 1 - px, H - 1 - py) if girada else (px, py)
+
+
+def a_pixel(cal, puntos, girada):
+    """Punto medio del toque, en píxeles de la imagen tal como se la ve."""
+    xs, ys = (sorted(p[i] for p in puntos) for i in (0, 1))
+    return _a_px(cal, xs[len(xs) // 2], ys[len(ys) // 2], girada)
+
+
+def detectar_gesto(cal, puntos, girada):
+    """Devuelve ('swipe', 'L'|'R'|'U'|'D', dist) o ('tap', x, y)."""
+    if len(puntos) >= 4:
+        k = min(3, len(puntos) // 2)
+        x0, y0 = a_pixel(cal, puntos[:k], girada)
+        x1, y1 = a_pixel(cal, puntos[-k:], girada)
+        dx, dy = x1 - x0, y1 - y0
+        if abs(dx) >= SWIPE_X and abs(dx) > abs(dy) * 1.4:
+            return "swipe", ("R" if dx > 0 else "L"), abs(dx)
+        if abs(dy) >= SWIPE_Y and abs(dy) > abs(dx) * 1.4:
+            return "swipe", ("D" if dy > 0 else "U"), abs(dy)
+    x, y = a_pixel(cal, puntos, girada)
+    return "tap", x, y
 
 
 def servir(srv, mem, largo):
@@ -233,8 +355,9 @@ def servir(srv, mem, largo):
     tactil = os.open("/dev/input/event0", os.O_RDONLY | os.O_NONBLOCK)
     pausados = [p for n in PAUSAR for p in pids(n)]
     con, buf, ultimo, en_pc, visto = None, b"", 0, False, None
-    apretado, revisado, rebote, soltado = None, False, False, 0
-    clima = Clima()
+    apretado, revisado, rebote, soltado, desperto = None, False, False, 0, False
+    ver_pronostico, wol_hasta = True, 0
+    clima = Clima(PAD_CFG["lat"], PAD_CFG["lon"])
     brillo = Brillo()
     cal, pos, puntos = calibracion(), [0, 0], []
     girada, actual = os.path.exists(GIRAR), None
@@ -258,8 +381,9 @@ def servir(srv, mem, largo):
             nuevos = DIBUJOS.renovado()
             if nuevos:
                 DIBUJOS, visto = nuevos, None
+                clima.configurar(PAD_CFG["lat"], PAD_CFG["lon"])
             if not en_pc:
-                ahora = datos_reloj(clima)
+                ahora = datos_reloj(clima, ver_pronostico, time.monotonic() < wol_hasta)
                 if ahora != visto:
                     mostrar(reloj(*ahora))
                     visto = ahora
@@ -281,26 +405,55 @@ def servir(srv, mem, largo):
                     if valor:
                         if not apretado:
                             apretado, puntos, revisado = t, [], False
-                            # hora del toque, no de la lectura: varios toques rápidos pueden leerse juntos
                             rebote = 0 <= seg + micro / 1e6 - soltado <= REBOTE
-                            brillo.tocar()
+                            if brillo.apagado:
+                                brillo.despertar()
+                                desperto = True
+                            else:
+                                desperto = False
+                                brillo.tocar()
                     elif apretado:
-                        x, y = a_pixel(cal, puntos or [pos], girada)
-                        print("toque", x, y, len(puntos), flush=True)
                         soltado = seg + micro / 1e6
-                        if rebote:
-                            pass  # rebote
-                        elif con:
-                            try:
-                                con.sendall(b"T %d %d\n" % (x, y))
-                            except OSError:
-                                cortar = True
-                        apretado = None
-            if apretado and t - apretado >= MANTENER and not revisado:
+                        if not rebote and not desperto:
+                            gesto = detectar_gesto(cal, puntos or [pos], girada)
+                            if gesto[0] == "swipe":
+                                _, direc, dist = gesto
+                                print("gesto", direc, dist, flush=True)
+                                if direc == "U":
+                                    brillo.ajustar(20)
+                                elif direc == "D":
+                                    if dist >= 130:
+                                        brillo.dormir()
+                                    else:
+                                        brillo.ajustar(-20)
+                                elif con:
+                                    try:
+                                        con.sendall(b"S %s\n" % direc.encode())
+                                    except OSError:
+                                        cortar = True
+                                elif direc in ("L", "R"):
+                                    ver_pronostico = not ver_pronostico
+                            else:
+                                _, x, y = gesto
+                                print("toque", x, y, len(puntos), flush=True)
+                                if con:
+                                    try:
+                                        con.sendall(b"T %d %d\n" % (x, y))
+                                    except OSError:
+                                        cortar = True
+                                else:
+                                    # Modo reloj autónomo: WoL o pronóstico extendido
+                                    if PAD_CFG["mac"] and 115 <= x <= 325 and y >= 232:
+                                        if mandar_wol(PAD_CFG["mac"]):
+                                            wol_hasta = t + 5
+                                    elif (x >= 286 and 52 <= y < 170) or (170 <= y < 232):
+                                        ver_pronostico = not ver_pronostico
+                        apretado, desperto = None, False
+            if apretado and not desperto and t - apretado >= MANTENER and not revisado:
                 revisado = True
-                x, y = a_pixel(cal, puntos or [pos], girada)
-                if x > ZONA_GIRAR[0] and y < ZONA_GIRAR[1]:
-                    print("girar", x, y, flush=True)
+                gesto = detectar_gesto(cal, puntos or [pos], girada)
+                if gesto[0] == "tap" and gesto[1] > ZONA_GIRAR[0] and gesto[2] < ZONA_GIRAR[1]:
+                    print("girar", gesto[1], gesto[2], flush=True)
                     girada = not girada
                     if girada:
                         open(GIRAR, "w").close()
@@ -308,8 +461,10 @@ def servir(srv, mem, largo):
                         os.remove(GIRAR)
                     mostrar(actual)
                     apretado = None  # soltarlo ya no cuenta como toque
-            if apretado and t - apretado >= SALIDA:
-                return
+            if apretado and not desperto and t - apretado >= SALIDA:
+                gesto = detectar_gesto(cal, puntos or [pos], girada)
+                if gesto[0] == "tap":
+                    return
             if srv in listos:
                 nueva = srv.accept()[0]
                 if con:
@@ -414,7 +569,14 @@ def main():
     try:
         servir(srv, mem, largo)
     finally:
-        os.remove(PIDFILE)
+        try:
+            os.unlink(PIDFILE)
+        except OSError:
+            pass
+        mem.close()
+        os.close(fb)
+        srv.close()
 
 
-main()
+if __name__ == "__main__":
+    main()

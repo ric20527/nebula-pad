@@ -21,6 +21,7 @@ import psutil
 from PIL import Image
 
 from nebula_botones import Botones, icono as icono_programa
+from nebula_calendario import Calendario
 from nebula_clima import CIUDAD, CODIGOS, Clima
 from nebula_bambu import Impresoras
 from nebula_config import CFG, PAGINAS as CLAVES, Vigia, leer as leer_config, usar as usar_config
@@ -30,8 +31,10 @@ from nebula_juego import Juego
 from nebula_local import PAD
 from nebula_musica import Musica
 from nebula_permisos import Permisos, dibujar_aviso
-from nebula_plano import (C, PIE, Plano, alerta, ancho, entra, fondo_reloj, generar, icono, identidad, legible, letra,
+from nebula_plano import (C, PIE, Plano, alerta, ancho, calibrar_pad, entra, fondo_reloj, generar, icono, identidad, legible, letra,
                           letras_reloj, modelo, partir, recortar, titulo)
+from nebula_pomodoro import Pomodoro
+from nebula_sensores import SensoresGPU
 
 
 def leer_num(ruta):
@@ -64,18 +67,24 @@ class Datos:
     def __init__(self):
         self.hist = {k: deque([0] * 60, maxlen=60) for k in ("cpu", "gpu", "baja", "sube")}
         self.red = None
-        rutas = glob.glob("/sys/class/drm/card*/device/gpu_busy_percent")
-        self.gpu_ruta = rutas[0] if rutas else None
-        self.vram = [r.replace("gpu_busy_percent", "mem_info_vram_" + x) for r in rutas[:1] for x in ("used", "total")]
+        self.sensores = SensoresGPU()
         self.procs, self.procs_t = [], 0
-        self.clima = Clima()
+        self.clima = Clima(CFG["pad"]["lat"], CFG["pad"]["lon"])
         self.ias = Ias()
         self.juego = Juego()
         self.musica = Musica()
-        self.botones = Botones()
+        self.botones = Botones(self.musica)
         self.impresoras = Impresoras()
+        self.pomodoro = Pomodoro(CFG["pomodoro"])
+        self.calendario = Calendario(CFG["calendario"])
+        self.reloj_vista = 1  # 1: 3 días (por defecto), 2: próximas horas, 0: regla 24h
         psutil.cpu_percent()
         self.procesos()
+
+    def aplicar_config(self):
+        self.clima.configurar(CFG["pad"]["lat"], CFG["pad"]["lon"])
+        self.pomodoro.configurar(CFG["pomodoro"])
+        self.calendario.configurar(CFG["calendario"])
 
     def procesos(self):
         """Programas agrupados por nombre: [(nombre, % de CPU total, bytes)]. Se mide cada 2 s."""
@@ -122,10 +131,12 @@ class Datos:
                 nombre = t("Sistema") if p.mountpoint == "/" else os.path.basename(p.mountpoint)
                 discos.append((nombre, u.percent, u.free))
         baja, sube = self._red()
-        d = dict(cpu=psutil.cpu_percent(), cpu_t=temp("k10temp") or temp("coretemp"),
-                 gpu=leer_num(self.gpu_ruta) if self.gpu_ruta else None, gpu_t=temp("amdgpu"),
+        g = self.sensores.leer(temps)
+        d = dict(cpu=psutil.cpu_percent(), cpu_t=temp("k10temp") or temp("coretemp") or temp("zenpower"),
+                 gpu=g["gpu"], gpu_t=g["gpu_t"], gpu_w=g["gpu_w"], gpu_w_cap=g["gpu_w_cap"],
+                 fan_rpm=g["fan_rpm"], fan_pct=g["fan_pct"],
                  ram=psutil.virtual_memory(), baja=baja, sube=sube, discos=discos[:2],
-                 vram=[leer_num(r) for r in self.vram], juego=self.juego.tomar())
+                 vram=g["vram"], juego=self.juego.tomar())
         for k in self.hist:
             self.hist[k].append(d[k] or 0)
         return d
@@ -142,6 +153,19 @@ def indicador(que, d):
         return que.upper(), d[que], grados(g), alerta(d[que], 80, 92), alerta(g, 75, 88, C.TEXTO)
     if que in ("cpu_t", "gpu_t"):
         return "Temp. " + que[:3].upper(), d[que], "°C", alerta(d[que], 75, 88), None
+    if que == "gpu_w":
+        w = d.get("gpu_w")
+        if w is None:
+            return t("Consumo"), None, "", None, None
+        tope = d.get("gpu_w_cap") or 350.0
+        pct = min(100.0, 100.0 * w / max(tope, 1.0))
+        return t("Consumo"), pct, f"{w:.0f} W", alerta(pct, 85, 95), None
+    if que == "fan":
+        pct, rpm = d.get("fan_pct"), d.get("fan_rpm")
+        if pct is None and rpm is None:
+            return t("Ventil."), None, "", None, None
+        dato = f"{rpm:.0f} RPM" if rpm is not None else f"{pct:.0f}%"
+        return t("Ventil."), pct, dato, alerta(pct, 80, 95), None
     if que == "ram":
         return "RAM", d["ram"].percent, f"{(d['ram'].total - d['ram'].available) / gib:.1f} GB", alerta(d["ram"].percent, 80, 92), None
     if que == "vram":
@@ -185,6 +209,17 @@ def bloque(p, x, que, d, datos):
             p.texto(x, y, recortar(nombre, titulo(16), 145), titulo(16))
             p.texto(x + 217, y, f"{pct:.1f}%", f, C.LINEA, "rs")
             p.barra(x, y + 7, 217, 10, pct)
+    elif que == "calendario":
+        p.texto(x, 170, t("Próximos eventos"), titulo(15))
+        evs = datos.calendario.proximos(2) if hasattr(datos, "calendario") else []
+        if not evs:
+            p.texto(x, 200, t("Sin eventos"), f, C.LINEA)
+        for i, ev in enumerate(evs):
+            y = 196 + i * 24
+            h = datetime.fromtimestamp(ev["inicio"])
+            cuando = dia_corto(h.weekday()) + " " + h.strftime("%H:%M") if h.date() != datetime.now().date() else h.strftime("%H:%M")
+            p.texto(x, y, cuando, letra(13, 600), C.ACENTO)
+            p.texto(x + 56, y, recortar(legible(ev["titulo"]), letra(14), 160), letra(14), C.TEXTO)
 
 
 def pagina_sistema(p, d, datos):
@@ -216,17 +251,53 @@ def pagina_procesos(p, d, datos):
             p.barra(x, y + 7, 217, 8, pct)
 
 
+def _dia_semana_iso(fecha_iso):
+    try:
+        return datetime.strptime(fecha_iso, "%Y-%m-%d").weekday()
+    except ValueError:
+        return 0
+
+
 def pagina_reloj(p, d, datos):
     n = datetime.now()
-    fondo_reloj(p)
+    vista = getattr(datos, "reloj_vista", 0)
+    dias, horas = datos.clima.pronostico() if hasattr(datos.clima, "pronostico") else (None, None)
+    if vista == 1 and not dias:
+        vista = 0
+    if vista == 2 and not horas:
+        vista = 0
+    if vista == 0:
+        fondo_reloj(p)
+        x = 18 + 444 * (n.hour * 60 + n.minute) / 1440
+        p.linea((18, 189, x, 189), C.ACENTO, 3)
+        p.poligono((x - 6, 180, x + 6, 180, x, 195), C.TEXTO)
+    else:
+        p.zonas((5, 5, 286, 170), (286, 5, 475, 170), (5, 170, 475, PIE), tonos=(0, None, 3))
+        if vista == 1:
+            for i, (fecha_iso, codigo, mini, maxi, lluvia) in enumerate(dias[:3]):
+                x0 = 14 + i * 154
+                nom = dia_corto(_dia_semana_iso(fecha_iso)).capitalize()
+                _, tipo = CODIGOS.get(codigo, ("sin datos", "nube"))
+                ic = icono(tipo, True).resize((30 * 4, 28 * 4), Image.LANCZOS)
+                p.pegar(ic, x0, 188)
+                p.texto(x0 + 36, 200, nom, titulo(16), C.ACENTO)
+                p.texto(x0 + 36, 220, f"{mini}° / {maxi}°", letra(14), C.TEXTO)
+                if lluvia is not None:
+                    p.texto(x0 + 112, 220, f"{lluvia}%", letra(13), C.LINEA)
+        else:
+            for i, (hh, temp_h, codigo, dia_h, lluvia) in enumerate(horas[:4]):
+                x0 = 14 + i * 116
+                _, tipo = CODIGOS.get(codigo, ("sin datos", "nube"))
+                ic = icono(tipo, dia_h).resize((26 * 4, 24 * 4), Image.LANCZOS)
+                p.pegar(ic, x0, 190)
+                p.texto(x0 + 31, 200, hh, letra(14, 600), C.ACENTO)
+                p.texto(x0 + 31, 219, f"{temp_h}°" + (f" · {lluvia}%" if lluvia is not None else ""), letra(14), C.TEXTO)
     l = letras_reloj()
     p.texto(146, 112, n.strftime("%H:%M"), l["hora"], C.TEXTO, "ms")
     p.texto(146, 150, fecha_larga(n.weekday(), n.day, n.month), l["fecha"], C.ACENTO, "ms")
-    x = 18 + 444 * (n.hour * 60 + n.minute) / 1440
-    p.linea((18, 189, x, 189), C.ACENTO, 3)
-    p.poligono((x - 6, 180, x + 6, 180, x, 195), C.TEXTO)
     clima = datos.clima.actual()
-    p.texto(300, 28, CIUDAD, titulo(16))
+    ciudad = CFG.get("pad", {}).get("ciudad") or CIUDAD
+    p.texto(300, 28, recortar(ciudad, titulo(16), 130), titulo(16))
     if clima:
         temp, codigo, dia, mini, maxi, lluvia = clima
         texto, tipo = CODIGOS.get(codigo, ("sin datos", "nube"))
@@ -238,12 +309,34 @@ def pagina_reloj(p, d, datos):
             p.texto(300, 159, t("lluvia {}%").format(lluvia), letra(14), C.LINEA)
     else:
         p.texto(300, 80, t("sin datos del clima"), letra(14), C.LINEA)
+    ev = datos.calendario.proximo() if hasattr(datos, "calendario") else None
+    if ev and ev["inicio"] - time.time() < 24 * 3600:
+        h = datetime.fromtimestamp(ev["inicio"])
+        et = t("ahora: {}").format(legible(ev["titulo"])) if ev["inicio"] <= time.time() else t("próx. {}").format(f"{h.strftime('%H:%M')} {legible(ev['titulo'])}")
+        return [(115, f"CPU {d['cpu']:.0f}%  RAM {d['ram'].percent:.0f}%", letra(13), C.TEXTO),
+                (245, et, letra(14, 600), C.ACENTO)]
     seg = int(time.time() - psutil.boot_time())
-    dias, h, m = seg // 86400, seg // 3600 % 24, seg // 60 % 60
-    activa = f"{dias} d {h} h" if dias else f"{h} h {m} min"
+    dias_u, h, m = seg // 86400, seg // 3600 % 24, seg // 60 % 60
+    activa = f"{dias_u} d {h} h" if dias_u else f"{h} h {m} min"
     cpu = f"CPU {d['cpu']:.0f}%" + (f"  {d['cpu_t']:.0f} °C" if d["cpu_t"] is not None else "")
     return [(115, cpu, letra(14), C.TEXTO), (90, f"RAM {d['ram'].percent:.0f}%", letra(14), C.TEXTO),
             (155, t("encendida {}").format(activa), letra(14), C.TEXTO)]
+
+
+def tocar_reloj(datos, pagina, x, y):
+    """Tocar el clima o la franja inferior alterna pronóstico 3 días -> próximas horas -> regla 24h."""
+    if PAGINAS[pagina][1] is not pagina_reloj:
+        return False
+    if (x >= 286 and 52 <= y < 170) or (170 <= y < PIE):
+        dias, horas = datos.clima.pronostico() if hasattr(datos.clima, "pronostico") else (None, None)
+        if dias or horas:
+            datos.reloj_vista = (getattr(datos, "reloj_vista", 1) + 1) % 3
+            if datos.reloj_vista == 1 and not dias:
+                datos.reloj_vista = 2 if horas else 0
+            elif datos.reloj_vista == 2 and not horas:
+                datos.reloj_vista = 0
+            return True
+    return False
 
 
 def corto(n):
@@ -381,25 +474,68 @@ def color_estado(v):
     return {"PAUSE": C.AMBAR, "FAILED": C.ROJO, "FINISH": C.TEXTO}.get(v["codigo"], C.ACENTO if v["activa"] else C.LINEA)
 
 
+def _pegar_camara(p, im, x0, y0, x1, y1):
+    """Encaja el fotograma de la cámara en el recuadro manteniendo relación de aspecto."""
+    w, h = int((x1 - x0) * 4), int((y1 - y0) * 4)
+    q = min(w / im.width, h / im.height)
+    nw, nh = max(1, round(im.width * q)), max(1, round(im.height * q))
+    esc = im.resize((nw, nh), Image.BILINEAR)
+    px, py = round(x0 * 4) + (w - nw) // 2, round(y0 * 4) + (h - nh) // 2
+    p.im.paste(esc, (px, py))
+    p.opacos.append((x0, y0, x1, y1))
+
+
 def pagina_impresoras(p, d, datos):
-    """Las dos impresoras con lo que imprimen; al tocar una pieza, se agranda."""
+    """Las dos impresoras con lo que imprimen; al tocar una, abre cámara en vivo, luz y pausa."""
     imp = datos.impresoras
-    if imp.elegida is not None:
-        p.zonas((5, 5, 475, PIE))
+    if imp.elegida is not None and imp.elegida < len(imp.lista):
+        p.zonas((5, 5, 384, PIE), (384, 5, 475, PIE))
         q = imp.lista[imp.elegida]
         v = q.ver()
-        if q.imagen:
-            pieza(p, q.imagen, 70, 16, 340, 196)
+        vista = getattr(imp, "vista", "camara")
+        if vista == "camara" and hasattr(q, "camara"):
+            foto, est_cam = q.camara.ver()
+            if foto:
+                _pegar_camara(p, foto, 10, 10, 378, 222)
+                p.caja(10, 10, 378, 222, None)
+            else:
+                if q.imagen:
+                    pieza(p, q.imagen, 44, 16, 300, 184)
+                else:
+                    sin_pieza(p, 194, 104, 54)
+                p.texto(194, 212, t(est_cam or "Conectando cámara…"), letra(14), C.ACENTO, "ms")
         else:
-            sin_pieza(p, 240, 104, 60)
+            if hasattr(q, "camara"):
+                q.camara.cerrar()
+            if q.imagen:
+                pieza(p, q.imagen, 44, 16, 300, 192)
+            else:
+                sin_pieza(p, 194, 104, 54)
         if v["activa"] or v["codigo"] == "FINISH":
-            p.linea((30, 226, 450, 226), C.EJE, .8)
+            p.linea((12, 229, 376, 229), C.EJE, .8)
             if v["pct"]:
-                p.cota(30, 226, 30 + 4.2 * v["pct"], 226, color_estado(v), 1.6)
-        if v["capas"]:
-            p.linea((30, 16, 30, 212), C.EJE, .8)
-            if v["capa"]:
-                p.cota(30, 212, 30, 212 - 196 * min(1, v["capa"] / v["capas"]), color_estado(v), 1.6)
+                p.cota(12, 229, 12 + 3.64 * v["pct"], 229, color_estado(v), 1.6)
+        # Columna derecha de controles (debajo del botón de girar en y=52)
+        luz_on = bool(v.get("luz"))
+        p.boton(390, 52, 469, 93, C.AMBAR if luz_on else C.LINEA, C.AMBAR if luz_on else None, 1.4)
+        c_luz = C.BASE if luz_on else C.TEXTO
+        p.circulo(409, 71, 6, None, c_luz, 1.8)
+        p.linea((406, 79, 412, 79), c_luz, 2.0)
+        p.texto(442, 73, t("Luz"), titulo(15), c_luz, "mm")
+
+        p.boton(390, 99, 469, 139, C.ACENTO, None, 1.2)
+        p.texto(429, 120, t("Pieza") if vista == "camara" else t("Cámara"), titulo(15), C.ACENTO, "mm")
+
+        puede_pausar = v["conectada"] and v["codigo"] in ("RUNNING", "PAUSE")
+        confirmando = puede_pausar and time.monotonic() < getattr(imp, "confirmar_pausa", 0.0)
+        b_col = C.ROJO if confirmando else (C.LINEA if puede_pausar else C.EJE)
+        p.boton(390, 145, 469, 187, b_col, C.ROJO if confirmando else None, 1.4 if confirmando else 1.1)
+        etq_p = t("¿Confirmar?") if confirmando else (t("Seguir") if v["codigo"] == "PAUSE" else t("Pausar"))
+        p.texto(429, 167, etq_p, entra(etq_p, 15, 74), C.BASE if confirmando else (C.TEXTO if puede_pausar else C.EJE), "mm")
+
+        p.boton(390, 193, 469, 232, C.LINEA, None, 1.1)
+        p.texto(429, 213, t("Volver"), titulo(15), C.TEXTO, "mm")
+
         texto = t("{}%, faltan {}").format(v["pct"], lapso(v["falta"])) if v["codigo"] == "RUNNING" and v["conectada"] else t(v["estado"]).capitalize()
         return [(85, v["nombre"], titulo(16), C.TEXTO), (205, v["archivo"] if v["codigo"] not in (None, "IDLE") else t("Sin impresión"), letra(14), C.LINEA),
                 (180, texto, titulo(15), color_estado(v))]
@@ -497,11 +633,24 @@ def pagina_juego(p, d, datos):
 # botones de la página de música: (acción, x0, x1)
 BOTONES = (("ant", 14, 82), ("pausa", 88, 166), ("sig", 172, 240), ("mudo", 254, 312), ("menos", 318, 368), ("mas", 416, 466))
 BOTON_Y = (160, 230)
+# franja superior rápida en música: reproductor, salida de audio y micrófono
+MUSICA_EXTRA = (("reproductor", 138, 274), ("salida", 280, 392), ("micro", 398, 466))
+MUSICA_EXTRA_Y = (99, 128)
 
 
 def minutos(s):
     s = int(s)
     return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def _icono_micro(p, cx, cy, mudo, color, escala=1.0):
+    s = escala
+    p.caja(cx - 4 * s, cy - 11 * s, cx + 4 * s, cy + 1 * s, color, None)
+    p.arco(cx, cy - 1 * s, 8 * s, 0, 180, color, 1.8 * s)
+    p.linea((cx, cy + 7 * s, cx, cy + 12 * s), color, 1.8 * s)
+    p.linea((cx - 5 * s, cy + 12 * s, cx + 5 * s, cy + 12 * s), color, 1.8 * s)
+    if mudo:
+        p.linea((cx - 10 * s, cy - 10 * s, cx + 10 * s, cy + 10 * s), color, 2.2 * s)
 
 
 def pagina_musica(p, d, datos):
@@ -516,21 +665,43 @@ def pagina_musica(p, d, datos):
         for r in (46, 38, 30, 15):
             p.circulo(69, 69, r, None, C.EJE if r != 46 else C.LINEA)
         p.circulo(69, 69, 4, None)
-    y = 34
+    y = 32
     if hay:
         nombre = legible(m["titulo"]) or t("Sin título")
-        lineas = partir(nombre, titulo(21), 288)
+        lineas = partir(nombre, titulo(20), 288)
         if len(lineas) > 2:
-            lineas = [lineas[0], recortar(" ".join(lineas[1:]), titulo(21), 288)]
+            lineas = [lineas[0], recortar(" ".join(lineas[1:]), titulo(20), 288)]
         for renglon in lineas:
-            p.texto(138, y, renglon, titulo(21))
-            y += 25
+            p.texto(138, y, renglon, titulo(20))
+            y += 23
         if legible(m["artista"]):
-            p.texto(138, y, recortar(legible(m["artista"]), letra(16), 326), letra(16), C.LINEA)
-        p.texto(138, 122, ("{}" if m["suena"] else t("{}, en pausa")).format(recortar(legible(m["programa"]), letra(14), 230)), letra(14), C.ACENTO if m["suena"] else C.LINEA)
+            p.texto(138, min(y, 88), recortar(legible(m["artista"]), letra(15), 326), letra(15), C.LINEA)
     else:
         p.texto(138, y, t("No hay nada sonando"), titulo(21))
         p.texto(138, y + 24, t("Poné música o un video en la PC"), letra(15), C.LINEA)
+
+    # Franja rápida: selector de reproductor, salida de audio y mute de micrófono
+    ey0, ey1 = MUSICA_EXTRA_Y
+    ecy = (ey0 + ey1) / 2
+    if hay:
+        multi = m.get("reproductores", 0) > 1
+        etq = recortar(legible(m["programa"]), letra(13), 104 if multi else 128)
+        if multi:
+            p.boton(138, ey0, 274, ey1, C.ACENTO if m["suena"] else C.LINEA, None, 1.0)
+            p.texto(146, ecy + 1, f"{etq} ({m['reproductores']})", letra(13, 600), C.ACENTO if m["suena"] else C.TEXTO, "lm")
+        else:
+            p.texto(138, ecy + 1, ("{}" if m["suena"] else t("{}, en pausa")).format(etq), letra(13), C.ACENTO if m["suena"] else C.LINEA, "lm")
+    if m.get("salida"):
+        activo_s = m.get("salidas", 0) > 1
+        p.boton(280, ey0, 392, ey1, C.LINEA if activo_s else C.EJE, None, 1.0)
+        p.texto(336, ecy + 1, recortar(m["salida"], letra(13), 102), letra(13, 600 if activo_s else 500), C.TEXTO if activo_s else C.LINEA, "mm")
+    mic_mudo = m.get("mic_mudo")
+    if mic_mudo is not None:
+        p.boton(398, ey0, 466, ey1, C.ROJO if mic_mudo else C.LINEA, C.ROJO if mic_mudo else None, 1.2)
+        c_mic = C.BASE if mic_mudo else C.TEXTO
+        _icono_micro(p, 415, ecy, mic_mudo, c_mic, 0.72)
+        p.texto(445, ecy + 1, t("mudo") if mic_mudo else "mic", letra(12, 600), c_mic, "mm")
+
     if m["largo"] and m["pos"] is not None:
         p.texto(14, 147, minutos(m["pos"]), entra(minutos(m["pos"]), 14, 46, letra))
         p.texto(466, 147, minutos(m["largo"]), entra(minutos(m["largo"]), 14, 46, letra), C.LINEA, "rs")
@@ -575,8 +746,15 @@ def pagina_musica(p, d, datos):
 
 
 def tocar_musica(datos, pagina, x, y):
-    """Toque en la franja de botones. False si fue en otro lado."""
-    if PAGINAS[pagina][1] is not pagina_musica or not BOTON_Y[0] - 2 <= y < 238:
+    """Toque en la franja de botones o controles rápidos. False si fue en otro lado."""
+    if PAGINAS[pagina][1] is not pagina_musica:
+        return False
+    if MUSICA_EXTRA_Y[0] - 4 <= y <= MUSICA_EXTRA_Y[1] + 4 and x >= 134:
+        for que, x0, x1 in MUSICA_EXTRA:
+            if x0 - 2 <= x <= x1 + 2:
+                datos.musica.hacer(que)
+                return True
+    if not BOTON_Y[0] - 2 <= y < 238:
         return False
     for que, x0, x1 in BOTONES:
         if x0 - 3 <= x <= x1 + 3:
@@ -589,66 +767,219 @@ def lugar_boton(i):
     return x, y, x + 117, y + 91
 
 
+def _icono_boton_especial(p, boton, cx, cy, color, activo):
+    tipo = boton.get("tipo", "app")
+    if tipo == "accion":
+        act = boton.get("accion")
+        if act == "micro":
+            _icono_micro(p, cx, cy, activo, color, 1.35)
+        elif act == "salida":
+            p.poligono((cx - 16, cy - 5, cx - 8, cy - 5, cx, cy - 13, cx, cy + 13, cx - 8, cy + 5, cx - 16, cy + 5), color)
+            for r in (8, 14):
+                p.arco(cx + 1, cy, r, -45, 45, color, 2.0)
+        elif act == "bloquear":
+            p.caja(cx - 12, cy - 2, cx + 12, cy + 14, None, color, 2.2)
+            p.arco(cx, cy - 2, 8, 180, 360, color, 2.2)
+            p.circulo(cx, cy + 6, 2.5, color, None)
+        elif act == "suspender":
+            p.arco(cx, cy, 13, 35, 315, color, 2.4)
+            p.arco(cx + 5, cy - 3, 10, 80, 260, color, 2.0)
+        elif act == "captura":
+            p.caja(cx - 14, cy - 9, cx + 14, cy + 11, None, color, 2.0)
+            p.circulo(cx, cy + 1, 5.5, None, color, 2.0)
+            p.linea((cx - 6, cy - 9, cx - 3, cy - 13, cx + 3, cy - 13, cx + 6, cy - 9), color, 2.0)
+        elif act == "nomolestar":
+            p.arco(cx, cy + 2, 11, 180, 360, color, 2.2)
+            p.linea((cx - 13, cy + 6, cx + 13, cy + 6), color, 2.2)
+            p.linea((cx - 11, cy - 11, cx + 11, cy + 11), color, 2.2)
+        elif act == "tema_pc":
+            p.circulo(cx, cy, 13, None, color, 2.2)
+            p.arco(cx, cy, 7, -90, 90, color, 6)
+    elif tipo == "comando":
+        p.caja(cx - 16, cy - 12, cx + 16, cy + 12, None, color, 2.0)
+        p.linea((cx - 9, cy - 4, cx - 3, cy + 1, cx - 9, cy + 6), color, 2.2)
+        p.linea((cx + 1, cy + 6, cx + 10, cy + 6), color, 2.2)
+    elif tipo == "webhook":
+        p.poligono((cx + 3, cy - 15, cx - 9, cy + 2, cx - 1, cy + 2, cx - 4, cy + 15, cx + 10, cy - 2, cx + 1, cy - 2), color)
+
+
+def _tiene_segunda_hoja():
+    return any(CFG["botones"][6:12])
+
+
 def pagina_botones(p, d, datos):
     p.zonas((5, 5, 475, PIE))
-    p.texto(14, 29, t("Abrir en la PC"), titulo(19))
-    # columna para pasar de página; "seguir" ocupa donde se suele tocar
-    p.boton(392, 44, 466, 172, C.LINEA, C.LINEA)
-    p.linea((420, 78, 440, 100, 420, 122), C.BASE, 6)
-    p.texto(429, 156, t("seguir"), titulo(17), C.BASE, "ms")
+    dos = _tiene_segunda_hoja()
+    hoja = getattr(datos.botones, "hoja", 0) if dos else 0
+    encabezado = t("Abrir en la PC") + (f" · {t('hoja {} de {}').format(hoja + 1, 2)}" if dos else "")
+    p.texto(14, 29, encabezado, titulo(19))
+    # columna derecha: cambio de hoja (si hay 2), seguir y volver
+    if dos:
+        p.boton(392, 44, 466, 94, C.ACENTO, None, 1.4)
+        p.texto(429, 70, f"{hoja + 1} / 2", titulo(18), C.ACENTO, "mm")
+        p.boton(392, 102, 466, 172, C.LINEA, C.LINEA)
+        p.linea((421, 114, 437, 130, 421, 146), C.BASE, 5)
+        p.texto(429, 162, t("seguir"), titulo(15), C.BASE, "ms")
+    else:
+        p.boton(392, 44, 466, 172, C.LINEA, C.LINEA)
+        p.linea((420, 78, 440, 100, 420, 122), C.BASE, 6)
+        p.texto(429, 156, t("seguir"), titulo(17), C.BASE, "ms")
     p.boton(392, 180, 466, 232, None, C.BOTON if p.f == "bloques" else None)
     p.linea((433, 188, 424, 198, 433, 208), C.TEXTO, 3.5)
     p.texto(429, 226, t("volver"), titulo(14), C.TEXTO, "ms")
-    for i, boton in enumerate(CFG["botones"]):
+    lista = CFG["botones"][hoja * 6:(hoja + 1) * 6]
+    for i, boton in enumerate(lista):
         if not boton:
             continue
-        archivo, nombre = boton["acceso"], recortar(boton["nombre"], titulo(16), 108)
+        nombre = recortar(boton["nombre"], titulo(16), 108)
         x0, y0, x1, y1 = lugar_boton(i)
-        estado = datos.botones.estado(archivo)
-        falla = estado.startswith("no")
-        color = C.AMBAR if falla else C.ACENTO if estado else C.LINEA
-        estado = t(estado)
-        p.boton(x0, y0, x1, y1, color, None, 2.2 if estado else 1.2)
+        estado = datos.botones.estado(boton)
+        vivo_on, vivo_txt = datos.botones.estado_vivo(boton) if hasattr(datos.botones, "estado_vivo") else (False, "")
+        falla = estado.startswith(("no", "fall"))
+        fondo = C.AMBAR if (vivo_on and boton.get("accion") == "nomolestar") else C.ROJO if (vivo_on and boton.get("accion") == "micro") else None
+        color = C.AMBAR if falla else C.ACENTO if estado else (C.BASE if fondo else C.LINEA)
+        borde = C.AMBAR if falla else C.ACENTO if estado else (fondo or C.LINEA)
+        estado_t = t(estado) if estado else (t(vivo_txt) if vivo_txt else "")
+        p.boton(x0, y0, x1, y1, borde, fondo, 2.2 if (estado or fondo) else 1.2)
         cx = (x0 + x1) / 2
-        im = icono_programa(archivo, 48 * 4)
-        if im:
-            p.pegar(im, cx - 24, y0 + 10)
+        if boton.get("tipo", "app") == "app":
+            im = icono_programa(boton["acceso"], 48 * 4)
+            if im:
+                p.pegar(im, cx - 24, y0 + 10)
+            else:
+                p.circulo(cx, y0 + 34, 23)
+                p.texto(cx, y0 + 35, nombre[0], titulo(26), C.TEXTO, "mm")
         else:
-            p.circulo(cx, y0 + 34, 23)
-            p.texto(cx, y0 + 35, nombre[0], titulo(26), C.TEXTO, "mm")
-        p.texto(cx, y0 + 79, estado or nombre, entra(estado, 16, 111) if estado else titulo(16), color if estado else C.TEXTO, "ms")
+            _icono_boton_especial(p, boton, cx, y0 + 34, C.BASE if fondo else (C.ACENTO if estado else C.TEXTO), vivo_on)
+        txt = estado_t or nombre
+        col_txt = C.BASE if fondo else (color if estado else (C.ACENTO if vivo_txt else C.TEXTO))
+        p.texto(cx, y0 + 79, recortar(txt, titulo(15), 110), entra(txt, 15, 111) if estado_t else titulo(16), col_txt, "ms")
 
 
 def tocar_botones(datos, pagina, x, y):
     """Toque en la zona de botones. False para pasar de página; -1 para volver a la anterior."""
     if PAGINAS[pagina][1] is not pagina_botones or not 42 <= y < 234:
         return False
+    dos = _tiene_segunda_hoja()
     if x > 384:
+        if dos and y < 98:
+            datos.botones.hoja = 1 - getattr(datos.botones, "hoja", 0)
+            return True
         return -1 if y >= 178 else False
-    for i, boton in enumerate(CFG["botones"]):
+    hoja = getattr(datos.botones, "hoja", 0) if dos else 0
+    lista = CFG["botones"][hoja * 6:(hoja + 1) * 6]
+    for i, boton in enumerate(lista):
         x0, y0, x1, y1 = lugar_boton(i)
         if boton and x0 - 2 <= x <= x1 + 2 and y0 - 2 <= y <= y1 + 2:
-            datos.botones.abrir(boton["acceso"])
+            datos.botones.abrir(boton)
     return True
 
 
+POMO_BTNS = (("alternar", 14, 178), ("reiniciar", 188, 326), ("siguiente", 336, 466))
+POMO_BTN_Y = (164, 228)
+POMO_PRESETS = ((5, 320, 52, 392, 95), (15, 398, 52, 466, 95), (25, 320, 102, 392, 145), (45, 398, 102, 466, 145))
+
+
+def pagina_pomodoro(p, d, datos):
+    st = datos.pomodoro.ver()
+    p.zonas((5, 5, 310, 154), (310, 5, 475, 154), (5, 154, 475, PIE))
+    fase_nom = {"trabajo": t("Trabajo"), "descanso": t("Descanso"), "largo": t("Descanso largo")}[st["fase"]]
+    color_fase = C.ACENTO if st["fase"] == "trabajo" else C.AMBAR
+    p.texto(16, 28, fase_nom, titulo(18), color_fase)
+    p.texto(296, 28, t("ciclo {}").format(st["ciclo"]), letra(14), C.LINEA, "rs")
+    seg = max(0, int(round(st["restante"])))
+    reloj_txt = f"{seg // 60:02d}:{seg % 60:02d}"
+    p.texto(158, 104, reloj_txt, entra(reloj_txt, 80, 276), C.TEXTO, "ms")
+    pct = 100.0 * (1.0 - st["restante"] / max(1.0, st["total"]))
+    p.barra(16, 128, 282, 11, pct, color_fase)
+
+    # Presets rápidos (evitando el botón de girar arriba a la derecha)
+    p.texto(320, 28, "Min.", titulo(15), C.LINEA)
+    for mins, x0, y0, x1, y1 in POMO_PRESETS:
+        sel = not st["activo"] and round(st["total"] / 60) == mins
+        p.boton(x0, y0, x1, y1, C.ACENTO if sel else C.LINEA, None, 1.8 if sel else 1.0)
+        p.texto((x0 + x1) / 2, (y0 + y1) / 2 + 1, f"{mins} m", titulo(17), C.ACENTO if sel else C.TEXTO, "mm")
+
+    # Controles inferiores
+    by0, by1 = POMO_BTN_Y
+    bcy = (by0 + by1) / 2
+    for acc, x0, x1 in POMO_BTNS:
+        lleno = acc == "alternar" and st["activo"]
+        col = C.BASE if lleno else C.TEXTO
+        p.boton(x0, by0, x1, by1, color_fase if acc == "alternar" else C.LINEA, color_fase if lleno else None, 1.6 if acc == "alternar" else 1.2)
+        etq = (t("Pausar") if st["activo"] else t("Iniciar")) if acc == "alternar" else t("Reiniciar") if acc == "reiniciar" else t("Siguiente")
+        p.texto((x0 + x1) / 2, bcy + 1, etq, titulo(19), col, "mm")
+
+
+def tocar_pomodoro(datos, pagina, x, y):
+    if PAGINAS[pagina][1] is not pagina_pomodoro:
+        return False
+    if POMO_BTN_Y[0] - 4 <= y <= POMO_BTN_Y[1] + 4:
+        for acc, x0, x1 in POMO_BTNS:
+            if x0 - 2 <= x <= x1 + 2:
+                getattr(datos.pomodoro, acc)()
+                return True
+    for mins, x0, y0, x1, y1 in POMO_PRESETS:
+        if x0 - 2 <= x <= x1 + 2 and y0 - 2 <= y <= y1 + 2:
+            datos.pomodoro.preset(mins)
+            return True
+    return False
+
+
 def tocar_modelo(datos, pagina, x, y):
-    """Agranda o achica la imagen del modelo. False si el toque es para cambiar de página."""
+    """Abre la cámara/controles de una impresora al tocarla; dentro maneja luz, vista, pausa y volver."""
     imp = datos.impresoras
     if PAGINAS[pagina][1] is not pagina_impresoras:
         return False
-    if imp.elegida is not None:
+    if imp.elegida is not None and imp.elegida < len(imp.lista):
+        q = imp.lista[imp.elegida]
+        v = q.ver()
+        if x >= 386 and 50 <= y < 236:
+            if y < 96:
+                if hasattr(q, "alternar_luz"):
+                    q.alternar_luz()
+                imp.confirmar_pausa = 0.0
+                return True
+            if y < 142:
+                imp.vista = "modelo" if getattr(imp, "vista", "camara") == "camara" else "camara"
+                if imp.vista == "modelo" and hasattr(q, "camara"):
+                    q.camara.cerrar()
+                imp.confirmar_pausa = 0.0
+                return True
+            if y < 190:
+                if v["conectada"] and v["codigo"] in ("RUNNING", "PAUSE") and hasattr(q, "pausar_o_seguir"):
+                    ahora = time.monotonic()
+                    if ahora < getattr(imp, "confirmar_pausa", 0.0):
+                        q.pausar_o_seguir()
+                        imp.confirmar_pausa = 0.0
+                    else:
+                        imp.confirmar_pausa = ahora + 5.0
+                return True
+            # Volver
+            imp.elegida = None
+            imp.confirmar_pausa = 0.0
+            if hasattr(imp, "cerrar_camaras"):
+                imp.cerrar_camaras()
+            return True
+        if time.monotonic() < getattr(imp, "confirmar_pausa", 0.0):
+            imp.confirmar_pausa = 0.0
+            return True
         imp.elegida = None
+        if hasattr(imp, "cerrar_camaras"):
+            imp.cerrar_camaras()
         return True
     i = 0 if y < 121 else 1
-    if x <= 128 and y < 238 and i < len(imp.lista):
+    if x <= 145 and y < 238 and i < len(imp.lista):
         imp.elegida = i
+        imp.vista = "camara"
+        imp.confirmar_pausa = 0.0
         return True
     return False
 
 
 PAGINAS = (("Computadora", pagina_sistema), ("Mis IAs", pagina_ias), ("Impresoras", pagina_impresoras),
-           ("Programas", pagina_procesos), ("Reloj", pagina_reloj), ("Música", pagina_musica), ("Botones", pagina_botones), ("Juego", pagina_juego))
+           ("Programas", pagina_procesos), ("Reloj", pagina_reloj), ("Música", pagina_musica), ("Botones", pagina_botones),
+           ("Pomodoro", pagina_pomodoro), ("Juego", pagina_juego))
 JUEGO = len(PAGINAS) - 1  # solo entra en la vuelta mientras se juega
 
 
@@ -781,6 +1112,7 @@ def dibujar_permiso(aviso, cuantos):
 
 
 def enviar(con, imagen, girar):
+    imagen = calibrar_pad(imagen)
     if girar:
         imagen = imagen.transpose(Image.Transpose.ROTATE_180)
     z = zlib.compress(imagen.convert("RGBA").tobytes("raw", "BGRA"), 6)
@@ -789,7 +1121,7 @@ def enviar(con, imagen, girar):
 
 
 def esperar_toques(con, segundos, campana=None):
-    """Lista de toques (x, y), o None si pasó el tiempo. Vuelve antes si suena la campana de avisos."""
+    """Lista de eventos ('T', x, y) o ('S', dir), o None si pasó el tiempo. Vuelve antes si suena la campana."""
     listos = select.select([con.stdout] + ([campana] if campana else []), [], [], max(0, segundos))[0]
     if campana in listos:
         os.read(campana, 64)
@@ -799,7 +1131,21 @@ def esperar_toques(con, segundos, campana=None):
     if not datos:
         raise OSError("se cerró la conexión")
     *lineas, con.resto = (getattr(con, "resto", b"") + datos).split(b"\n")
-    return [tuple(map(int, p[1:])) if len(p) == 3 else (-1, -1) for p in (x.split() for x in lineas) if p]
+    eventos = []
+    for x in lineas:
+        p = x.split()
+        if not p:
+            continue
+        if p[0] == b"S" and len(p) >= 2:
+            eventos.append(("S", p[1].decode(errors="ignore")))
+        elif len(p) == 3:
+            try:
+                eventos.append(("T", int(p[1]), int(p[2])))
+            except ValueError:
+                eventos.append(("T", -1, -1))
+        else:
+            eventos.append(("T", -1, -1))
+    return eventos
 
 
 def cerrar(con):
@@ -819,7 +1165,7 @@ def terminar(*_):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default=PAD)
+    ap.add_argument("--host", default=None)
     ap.add_argument("--clave", default="~/.ssh/nebula_pad")
     ap.add_argument("--cada", type=float, default=1.0, help="segundos entre cuadros")
     ap.add_argument("--vista", help="guardar una imagen y salir")
@@ -829,6 +1175,7 @@ def main():
     a = ap.parse_args()
     vigia = Vigia()
     vigia.cambio()
+    host_actual = a.host or CFG["pad"]["ip"] or PAD
     pagina = a.pagina if a.pagina is not None else vuelta(dict(juego=None))[0]
     datos = Datos()
     if a.vista:
@@ -838,16 +1185,25 @@ def main():
         dibujar(d, datos, pagina, a.reloj).save(a.vista)
         return
     signal.signal(signal.SIGTERM, terminar)
-    dibujos = Dibujos(base_ssh(a.host, a.clave)) if a.reloj else None
+    dibujos = Dibujos(base_ssh(host_actual, a.clave)) if a.reloj else None
     con, primera, fallos = None, True, 0
     jugando, anterior = False, pagina
-    permisos = Permisos() if a.reloj else None
+    permisos = Permisos(CFG["avisos_escritorio"]) if a.reloj else None
     if permisos:
         datos.impresoras.avisar = permisos.impresora
+        datos.pomodoro.avisar = lambda fase: permisos.general(
+            t("Pomodoro terminado"),
+            [t("Hora de descansar") if fase == "trabajo" else t("Hora de volver al trabajo")],
+            pie="Pomodoro", dura=45, tono="ambar" if fase == "trabajo" else "acento", origen="Pomodoro")
+        datos.calendario.avisar = lambda ev: permisos.general(
+            t("Calendario"),
+            [ev["titulo"], t("Empieza en {}").format(lapso(max(60, ev["inicio"] - time.time())))],
+            pie="Calendario", dura=60, tono="acento", origen=datetime.fromtimestamp(ev["inicio"]).strftime("%H:%M"))
+    ultimo_uso = time.monotonic()
     try:
         while True:
             try:
-                con = conectar_reloj(a.host, a.clave, primera, a.girar) if a.reloj else conectar(a.host, a.clave)
+                con = conectar_reloj(host_actual, a.clave, primera, a.girar) if a.reloj else conectar(host_actual, a.clave)
                 primera, fallos = False, 0
                 print("Conectado al Pad. Ctrl+C para salir.", flush=True)
                 if dibujos:
@@ -855,19 +1211,47 @@ def main():
                 while True:
                     proximo = time.monotonic() + max(a.cada, 0.2)
                     d = datos.tomar()
+                    datos.pomodoro.ver()
                     if vigia.cambio():
                         print("Configuración nueva.", flush=True)
                         datos.impresoras.elegida = None
+                        datos.aplicar_config()
+                        if permisos:
+                            permisos.avisos_escritorio = CFG["avisos_escritorio"]
+                        nuevo_host = a.host or CFG["pad"]["ip"] or PAD
+                        if nuevo_host != host_actual:
+                            host_actual = nuevo_host
+                            if dibujos:
+                                dibujos.ssh = base_ssh(host_actual, a.clave)
+                            raise OSError("cambió la IP del Pad")
                         if dibujos:
                             dibujos.revisar()
                         if pagina not in vuelta(d):
                             pagina = vuelta(d)[0]
+                    if permisos:
+                        while not permisos.ordenes.empty():
+                            orden_rem = permisos.ordenes.get_nowait()
+                            if orden_rem.get("control") == "pagina":
+                                pid_str = orden_rem.get("pagina")
+                                if pid_str == "juego":
+                                    pagina = JUEGO
+                                elif pid_str in CLAVES:
+                                    pagina = CLAVES.index(pid_str)
+                                ultimo_uso = time.monotonic() + max(15, CFG["rotacion"])
                     if bool(d["juego"] and CFG["juego"]) != jugando:
                         jugando = not jugando
                         if jugando:
                             anterior, pagina = pagina, JUEGO
                         elif pagina == JUEGO:
                             pagina = anterior if anterior in vuelta(d) else vuelta(d)[0]
+                    # Auto-rotación opcional (modo carrusel)
+                    rot = CFG["rotacion"]
+                    viendo_cam = PAGINAS[pagina][1] is pagina_impresoras and datos.impresoras.elegida is not None
+                    if not viendo_cam and hasattr(datos.impresoras, "cerrar_camaras"):
+                        datos.impresoras.cerrar_camaras()
+                    if rot >= 5 and pagina != JUEGO and not viendo_cam and not (permisos and permisos.actual()) and time.monotonic() - ultimo_uso >= rot:
+                        pagina = pasar(pagina, 1, d)
+                        ultimo_uso = time.monotonic()
                     girar = a.girar and not a.reloj  # en modo reloj la imagen la gira el Pad
 
                     def mostrar():
@@ -885,11 +1269,28 @@ def main():
                         toques = esperar_toques(con, falta, permisos and permisos.lector)
                         if toques is None:
                             break
-                        for x, y in toques:
+                        if permisos:
+                            while not permisos.ordenes.empty():
+                                orden_rem = permisos.ordenes.get_nowait()
+                                if orden_rem.get("control") == "pagina":
+                                    pid_str = orden_rem.get("pagina")
+                                    if pid_str == "juego":
+                                        pagina = JUEGO
+                                    elif pid_str in CLAVES:
+                                        pagina = CLAVES.index(pid_str)
+                                    ultimo_uso = time.monotonic() + max(15, CFG["rotacion"])
+                        for ev in toques:
+                            ultimo_uso = time.monotonic() + max(15, CFG["rotacion"])
                             if en_pantalla:
                                 permisos.tocar(en_pantalla)
+                            elif ev[0] == "S":
+                                if ev[1] == "L":
+                                    pagina = pasar(pagina, 1, d)
+                                elif ev[1] == "R":
+                                    pagina = pasar(pagina, -1, d)
                             else:
-                                r = next((r for f in (tocar_modelo, tocar_musica, tocar_botones) if (r := f(datos, pagina, x, y))), 0)
+                                _, x, y = ev
+                                r = next((r for f in (tocar_modelo, tocar_reloj, tocar_musica, tocar_botones, tocar_pomodoro) if (r := f(datos, pagina, x, y))), 0)
                                 if r is not True:  # 0: siguiente; -1: anterior
                                     pagina = pasar(pagina, r or 1, d)
                         en_pantalla = mostrar()  # enseguida, sin esperar la próxima medición

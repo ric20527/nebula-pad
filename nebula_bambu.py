@@ -1,9 +1,10 @@
-"""Estado de impresoras Bambu Lab por la red local. Solo lee: no puede manejar la impresora.
+"""Estado, cámara en vivo y control básico (luz y pausa) de impresoras Bambu Lab por red local.
 
+Funciona sin activar el modo Solo LAN (no se pierde Bambu Handy ni la nube).
 La configuración la escribe nebula_impresoras.py en ~/.config/nebula/impresoras.json. El
 código de acceso se envía únicamente a la impresora cuyo certificado se guardó ahí.
 """
-import ftplib, hashlib, io, json, os, re, socket, ssl, struct, threading, time, zlib
+import ftplib, hashlib, io, json, os, queue, re, socket, ssl, struct, threading, time, zlib
 from pathlib import Path
 
 from PIL import Image
@@ -12,7 +13,7 @@ from nebula_idioma import t
 
 CONFIG = Path.home() / ".config/nebula/impresoras.json"
 CACHE = Path.home() / ".cache/nebula"  # imágenes de los últimos modelos
-PUERTO_ESTADO, PUERTO_ARCHIVOS = 8883, 990
+PUERTO_ESTADO, PUERTO_ARCHIVOS, PUERTO_CAMARA = 8883, 990, 6000
 CANCELADA = 0x0300400C  # la canceló una persona: no es una falla
 ETAPAS = {1: "nivelando la cama", 2: "calentando la cama", 4: "cambiando filamento", 6: "sin filamento",
           7: "calentando la boquilla", 8: "calibrando", 9: "revisando la cama", 10: "revisando la 1.ª capa",
@@ -192,6 +193,9 @@ class Mqtt:
     def latido(self):
         self.s.sendall(_paquete(0xC0))
 
+    def publicar(self, serie, payload):
+        self.s.sendall(_paquete(0x30, _texto(f"device/{serie}/request") + json.dumps(payload).encode()))
+
     def recibir(self, espera):
         """(tipo, cuerpo) del próximo paquete; None si no llegó completo en ese tiempo."""
         fin = time.monotonic() + espera
@@ -246,14 +250,130 @@ def entero(v, otro=0):
         return otro
 
 
+class Camara:
+    """Flujo de cámara en vivo por puerto 6000 (TLS JPEG de A1/P1). Solo se conecta cuando se mira."""
+
+    def __init__(self, c):
+        self.c = c
+        self.imagen = None
+        self.estado = ""
+        self._lock = threading.Lock()
+        self._visto = 0.0
+        self._hilo = None
+        self._detener = threading.Event()
+
+    def ver(self):
+        """Marca actividad y devuelve (imagen_PIL_o_None, estado_texto)."""
+        with self._lock:
+            self._visto = time.monotonic()
+            if not self._hilo or not self._hilo.is_alive():
+                self._detener.clear()
+                self.estado = "Conectando cámara…"
+                self._hilo = threading.Thread(target=self._bucle, daemon=True)
+                self._hilo.start()
+            return self.imagen, self.estado
+
+    def cerrar(self):
+        with self._lock:
+            self._visto = 0.0
+            self._detener.set()
+
+    def _bucle(self):
+        ip, huella, codigo = self.c["ip"], self.c["huella"], self.c["codigo"]
+        puerto = self.c.get("puerto_camara", PUERTO_CAMARA)
+        while not self._detener.is_set() and time.monotonic() - self._visto < 4.5:
+            s = None
+            try:
+                s = conectar(ip, puerto, huella, 6)
+                s.settimeout(4)
+                auth = bytearray(80)
+                struct.pack_into("<IIII", auth, 0, 0x40, 0x3000, 0, 0)
+                auth[16:20] = b"bblp"
+                cod = codigo.encode()[:32]
+                auth[48:48 + len(cod)] = cod
+                s.sendall(auth)
+                while not self._detener.is_set() and time.monotonic() - self._visto < 4.5:
+                    hdr = self._leer_n(s, 16)
+                    if not hdr:
+                        break
+                    tam = struct.unpack_from("<I", hdr, 0)[0]
+                    if not 100 < tam < 5_000_000:
+                        break
+                    datos = self._leer_n(s, tam)
+                    if not datos:
+                        break
+                    try:
+                        im = Image.open(io.BytesIO(datos)).convert("RGB")
+                        im.load()
+                    except Exception:
+                        continue
+                    with self._lock:
+                        self.imagen = im
+                        self.estado = ""
+            except Exception as e:
+                with self._lock:
+                    if self.imagen is None:
+                        self.estado = "Cámara no disponible"
+                print(f"{self.c['nombre']}: cámara ({type(e).__name__}: {e})", flush=True)
+                self._detener.wait(2.5)
+            finally:
+                if s:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+
+    def _leer_n(self, s, n):
+        buf = bytearray()
+        while len(buf) < n:
+            if self._detener.is_set() or time.monotonic() - self._visto >= 4.5:
+                return None
+            try:
+                parte = s.recv(min(65536, n - len(buf)))
+            except (TimeoutError, ssl.SSLWantReadError):
+                continue
+            if not parte:
+                return None
+            buf.extend(parte)
+        return bytes(buf)
+
+
 class Impresora:
     def __init__(self, c, avisar):
         self.c, self.nombre, self.avisar = c, c["nombre"], avisar
         self.crudo, self.conectada, self.motivo, self.recibido = {}, False, "conectando", 0
         self.imagen, self.sin_imagen = None, "buscando imagen"
         self.detenida = False  # alguien mandó detener la impresión
+        self.luz = None  # True/False/None
+        self.camara = Camara(c)
+        self._ordenes = queue.Queue()
+        self._seq = 100
         threading.Thread(target=self._estado, daemon=True).start()
         threading.Thread(target=self._buscar_imagen, daemon=True).start()
+
+    def _enviar(self, payload):
+        self._ordenes.put(payload)
+
+    def alternar_luz(self):
+        nuevo = "off" if self.luz else "on"
+        self.luz = (nuevo == "on")
+        self._seq += 1
+        self._enviar({"system": {
+            "sequence_id": str(self._seq), "command": "ledctrl", "led_node": "chamber_light",
+            "led_mode": nuevo, "led_on_time": 500, "led_off_time": 500, "loop_times": 1, "interval_time": 1000,
+        }})
+
+    def pausar_o_seguir(self):
+        estado = self.crudo.get("gcode_state")
+        if estado == "RUNNING":
+            cmd = "pause"
+        elif estado == "PAUSE":
+            cmd = "resume"
+        else:
+            return False
+        self._seq += 1
+        self._enviar({"print": {"sequence_id": str(self._seq), "command": cmd}})
+        return True
 
     # --- estado ---
     def _estado(self):
@@ -264,7 +384,9 @@ class Impresora:
                 m = Mqtt(self.c["ip"], self.c["huella"], self.c["serie"], self.c["codigo"], self.c.get("puerto", PUERTO_ESTADO))
                 fallos, ultimo, latido = 0, time.monotonic(), time.monotonic()
                 while time.monotonic() - ultimo < 100:
-                    p = m.informe(20)
+                    while not self._ordenes.empty():
+                        m.publicar(self.c["serie"], self._ordenes.get_nowait())
+                    p = m.informe(0.6)
                     if p is not None:
                         ultimo = time.monotonic()
                     if p and p.get("command") == "stop":
@@ -289,6 +411,9 @@ class Impresora:
     def _recibir(self, p):
         antes, error_antes = self.crudo.get("gcode_state"), entero(self.crudo.get("print_error"))
         self.crudo = {**self.crudo, **p}
+        for item in self.crudo.get("lights_report") or ():
+            if isinstance(item, dict) and item.get("node") == "chamber_light":
+                self.luz = item.get("mode") == "on"
         self.conectada, self.recibido = True, time.time()
         ahora, error = self.crudo.get("gcode_state"), entero(self.crudo.get("print_error"))
         archivo = self.archivo()
@@ -328,7 +453,7 @@ class Impresora:
                     codigo=e, activa=e in ("RUNNING", "PREPARE", "PAUSE"), archivo=self.archivo(),
                     pct=100 if e == "FINISH" else max(0, min(100, entero(c.get("mc_percent")))),
                     falta=falta, termina=self.recibido + falta, capa=entero(c.get("layer_num")), capas=entero(c.get("total_layer_num")),
-                    boquilla=entero(c.get("nozzle_temper")), cama=entero(c.get("bed_temper")))
+                    boquilla=entero(c.get("nozzle_temper")), cama=entero(c.get("bed_temper")), luz=self.luz)
 
     # --- imagen del modelo: viene dentro del archivo que se imprime ---
     def _trabajo(self):
@@ -383,12 +508,19 @@ class Impresora:
 class Impresoras:
     def __init__(self, avisar=None):
         self.elegida = None  # la que se ve en pantalla completa
+        self.vista = "camara"  # "camara" | "modelo"
+        self.confirmar_pausa = 0.0  # timestamp hasta cuándo vale el 2.º toque de pausa/seguir
         self.avisar = avisar
         try:
             lista = json.loads(CONFIG.read_text())
         except (OSError, ValueError):
             lista = []
         self.lista = [Impresora(c, self._avisar) for c in lista[:2]]
+
+    def cerrar_camaras(self):
+        for q in self.lista:
+            if hasattr(q, "camara"):
+                q.camara.cerrar()
 
     def _avisar(self, *a):
         if self.avisar:

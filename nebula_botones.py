@@ -1,8 +1,8 @@
-"""Botones del Pad que abren programas en la PC.
+"""Botones del Pad tipo Stream Deck: abren programas (.desktop), acciones del sistema, comandos o webhooks.
 
-Cuáles son se elige en la app Nebula; cada uno es un acceso (archivo .desktop) y el texto que se ve.
+Cuáles son se elige en la app Nebula; admite hasta 12 botones (2 hojas de 6).
 """
-import glob, os, re, shlex, subprocess, threading, time
+import glob, os, re, shlex, shutil, subprocess, threading, time, urllib.request
 from functools import lru_cache
 from pathlib import Path
 
@@ -11,7 +11,7 @@ from PIL import Image
 ACCESOS = (Path.home() / ".local/share/applications", Path("/usr/local/share/applications"), Path("/usr/share/applications"),
            Path("/var/lib/flatpak/exports/share/applications"), Path("/var/lib/snapd/desktop/applications"))
 ICONOS = (Path.home() / ".local/share/icons/hicolor", Path("/usr/share/icons/hicolor"))
-ESPERA = 4  # segundos en los que el botón queda marcado y no repite
+ESPERA = 3  # segundos en los que el botón queda marcado y no repite
 
 
 def acceso(archivo):
@@ -66,31 +66,156 @@ def icono(archivo, lado):
         return None
 
 
-class Botones:
-    def __init__(self):
-        self.marca = {}  # archivo -> (hasta cuándo, texto)
+def _gsettings_get(esquema, clave):
+    try:
+        return subprocess.check_output(["gsettings", "get", esquema, clave], text=True, timeout=2).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
-    def estado(self, archivo):
-        hasta, texto = self.marca.get(archivo, (0, ""))
+
+class Botones:
+    def __init__(self, musica=None):
+        self.musica = musica
+        self.hoja = 0
+        self.marca = {}  # clave -> (hasta cuándo, texto)
+        self._sys_cache = {}
+        self._sys_t = 0
+
+    @staticmethod
+    def clave(boton):
+        tipo = boton.get("tipo", "app")
+        if tipo == "app":
+            return f"app:{boton.get('acceso', '')}"
+        if tipo == "accion":
+            return f"accion:{boton.get('accion', '')}"
+        if tipo == "comando":
+            return f"cmd:{boton.get('comando', '')}"
+        return f"web:{boton.get('url', '')}"
+
+    def estado(self, boton):
+        k = boton if isinstance(boton, str) else self.clave(boton)
+        hasta, texto = self.marca.get(k, (0, ""))
         return texto if time.monotonic() < hasta else ""
 
-    def abrir(self, archivo):
-        if self.estado(archivo):
-            return  # recién tocado
-        self.marca[archivo] = (time.monotonic() + ESPERA, "abriendo")
-        threading.Thread(target=self._abrir, args=(archivo,), daemon=True).start()
+    def _refrescar_sys(self):
+        ahora = time.monotonic()
+        if ahora - self._sys_t < 3:
+            return
+        self._sys_t = ahora
+        dnd = _gsettings_get("org.gnome.desktop.notifications", "show-banners")
+        tema = _gsettings_get("org.gnome.desktop.interface", "color-scheme")
+        self._sys_cache = dict(
+            nomolestar=(dnd == "false") if dnd else None,
+            tema_oscuro=("dark" in tema) if tema else None,
+        )
 
-    def _abrir(self, archivo):
+    def estado_vivo(self, boton):
+        """(activo_bool, etiqueta_corta) para botones con estado en tiempo real."""
+        if not isinstance(boton, dict) or boton.get("tipo") != "accion":
+            return False, ""
+        act = boton.get("accion")
+        if act == "micro" and self.musica:
+            m = self.musica.ver()
+            if m.get("mic_mudo") is not None:
+                return bool(m["mic_mudo"]), ("Mic. mudo" if m["mic_mudo"] else "")
+        elif act == "salida" and self.musica:
+            m = self.musica.ver()
+            return False, m.get("salida", "")
+        elif act == "nomolestar":
+            self._refrescar_sys()
+            v = self._sys_cache.get("nomolestar")
+            if v is not None:
+                return v, ("activo" if v else "")
+        elif act == "tema_pc":
+            self._refrescar_sys()
+            v = self._sys_cache.get("tema_oscuro")
+            if v is not None:
+                return v, ("oscuro" if v else "claro")
+        return False, ""
+
+    def abrir(self, boton):
+        """Ejecuta un botón (dict o nombre .desktop por compatibilidad)."""
+        if isinstance(boton, str):
+            boton = dict(tipo="app", acceso=boton, nombre=boton)
+        k = self.clave(boton)
+        tipo = boton.get("tipo", "app")
+        if tipo == "accion" and boton.get("accion") in ("micro", "salida"):
+            # Respuesta instantánea sin bloqueo de 3s para controles de audio
+            threading.Thread(target=self._ejecutar, args=(boton, k), daemon=True).start()
+            return
+        if self.estado(k):
+            return  # recién tocado
+        etiqueta = {"app": "abriendo", "comando": "ejecutando", "webhook": "enviado", "accion": "ejecutando"}.get(tipo, "abriendo")
+        self.marca[k] = (time.monotonic() + ESPERA, etiqueta)
+        threading.Thread(target=self._ejecutar, args=(boton, k), daemon=True).start()
+
+    def _ejecutar(self, boton, k):
+        tipo = boton.get("tipo", "app")
         try:
-            a = acceso(archivo)
-            if not a:
-                raise OSError("no está instalado")
-            # como servicio aparte: si el panel se reinicia, el programa sigue abierto
-            r = subprocess.run(["systemd-run", "--user", "--collect", "--quiet", "-p", "Type=exec", "-p", "KillMode=process",
-                                f"--working-directory={a.get('Path') or os.path.expanduser('~')}", "--", *orden(a)],
-                               capture_output=True, text=True, timeout=15)
-            if r.returncode:
-                raise OSError(r.stderr.strip()[:200])
-        except (OSError, KeyError, ValueError, subprocess.SubprocessError) as e:
-            print(f"no pude abrir {archivo}: {e}", flush=True)
-            self.marca[archivo] = (time.monotonic() + ESPERA, "no se pudo abrir")
+            if tipo == "app":
+                self._abrir_app(boton["acceso"])
+            elif tipo == "accion":
+                self._accion(boton["accion"])
+                self._sys_t = 0
+            elif tipo == "comando":
+                r = subprocess.run(["systemd-run", "--user", "--collect", "--quiet", "-p", "Type=exec", "-p", "KillMode=process",
+                                    f"--working-directory={os.path.expanduser('~')}", "--", "sh", "-c", boton["comando"]],
+                                   capture_output=True, text=True, timeout=15)
+                if r.returncode:
+                    raise OSError(r.stderr.strip()[:200])
+            elif tipo == "webhook":
+                req = urllib.request.Request(boton["url"], method=boton.get("metodo", "POST"))
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    if resp.status >= 400:
+                        raise OSError(f"HTTP {resp.status}")
+                self.marca[k] = (time.monotonic() + 2, "listo!")
+        except Exception as e:
+            print(f"botón {k}: {e}", flush=True)
+            self.marca[k] = (time.monotonic() + ESPERA, "no se pudo abrir" if tipo == "app" else "falló")
+
+    def _abrir_app(self, archivo):
+        a = acceso(archivo)
+        if not a:
+            raise OSError("no está instalado")
+        r = subprocess.run(["systemd-run", "--user", "--collect", "--quiet", "-p", "Type=exec", "-p", "KillMode=process",
+                            f"--working-directory={a.get('Path') or os.path.expanduser('~')}", "--", *orden(a)],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode:
+            raise OSError(r.stderr.strip()[:200])
+
+    def _accion(self, act):
+        if act == "micro":
+            if self.musica:
+                self.musica.hacer("micro")
+            else:
+                subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"], check=True, timeout=3)
+        elif act == "salida":
+            if self.musica:
+                self.musica.hacer("salida")
+        elif act == "bloquear":
+            if shutil.which("loginctl"):
+                subprocess.run(["loginctl", "lock-session"], timeout=5)
+            elif shutil.which("xdg-screensaver"):
+                subprocess.run(["xdg-screensaver", "lock"], timeout=5)
+        elif act == "suspender":
+            subprocess.run(["systemctl", "suspend"], timeout=5)
+        elif act == "captura":
+            if shutil.which("gdbus"):
+                r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell.Screenshot",
+                                    "--object-path", "/org/gnome/Shell/Screenshot",
+                                    "--method", "org.gnome.Shell.Screenshot.InteractiveScreenshot"],
+                                   capture_output=True, timeout=5)
+                if r.returncode == 0:
+                    return
+            if shutil.which("gnome-screenshot"):
+                subprocess.Popen(["gnome-screenshot", "-i"])
+            elif shutil.which("spectacle"):
+                subprocess.Popen(["spectacle"])
+        elif act == "nomolestar":
+            actual = _gsettings_get("org.gnome.desktop.notifications", "show-banners")
+            nuevo = "true" if actual == "false" else "false"
+            subprocess.run(["gsettings", "set", "org.gnome.desktop.notifications", "show-banners", nuevo], check=True, timeout=3)
+        elif act == "tema_pc":
+            actual = _gsettings_get("org.gnome.desktop.interface", "color-scheme")
+            nuevo = "'default'" if "dark" in actual else "'prefer-dark'"
+            subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", nuevo], check=True, timeout=3)

@@ -7,29 +7,32 @@
 
 Convierte un **Creality Nebula Pad** sin uso en una pantalla táctil de escritorio para una PC con Linux, y suma una app para configurarla. No hace falta tener impresora.
 
-![Los siete formatos](imagenes/formatos.png)
+![Los doce formatos](imagenes/formatos.png)
 
 ## Qué muestra
 
-- **Computadora:** procesador, placa de video, memoria, temperaturas, red y discos.
+- **Computadora:** procesador, placa de video, memoria, temperaturas, consumo, ventiladores, red, discos y próximos eventos del calendario.
 - **Mis IAs:** cuánto usaste de las cuotas de Claude, Codex y Antigravity.
-- **Impresoras:** hasta dos Bambu Lab por la red local, con la imagen de la pieza. Solo lee, no las maneja.
-- **Programas**, **Reloj** con clima, **Música** con volumen y **Botones** para abrir programas.
+- **Impresoras:** hasta dos Bambu Lab por la red local, con la imagen de la pieza, la cámara en vivo, la luz y un botón de pausa que pide confirmar.
+- **Programas**, **Reloj** con pronóstico, **Música** con volumen, micrófono y salida de audio, y **Pomodoro**.
+- **Botones:** hasta doce, para abrir programas, hacer acciones de la PC (bloquear, suspender, captura…), correr comandos o llamar a una dirección web.
+- **Avisos:** de las IAs, las impresoras, el calendario, el Pomodoro, tus scripts y, si querés, las notificaciones del escritorio.
 - **Juego:** los FPS y el uso de la placa, solo mientras jugás (con Steam y MangoHud).
 
-Con la PC apagada, el Pad queda como reloj con clima. El brillo baja solo de noche.
+Con la PC apagada, el Pad queda como reloj con clima y puede encenderla por la red (Wake-on-LAN, si la PC lo tiene activado). El brillo baja solo de noche.
 
 ## La app
 
 ![La app](imagenes/app.jpg)
 
-Se eligen el idioma (inglés o español), los colores, el formato, las pantallas y su orden, las estadísticas, los botones y el brillo. Muestra cómo va a quedar antes de aplicarlo. La primera vez usa el español si la PC está en español; si no, el inglés. Está hecha en Rust con [Tauri](https://tauri.app) y pesa menos de 6 MB.
+Se eligen el idioma (inglés o español), los colores, el formato, las pantallas y su orden, las estadísticas, los botones, el brillo, la ciudad, los avisos y el calendario. Muestra cómo va a quedar antes de aplicarlo. La primera vez usa el español si la PC está en español; si no, el inglés. Está hecha en Rust con [Tauri](https://tauri.app) y pesa menos de 6 MB.
 
 ## Antes de empezar
 
 Esto cambia el arranque del Pad y puede salir mal: hacelo bajo tu responsabilidad.
 
-- Probado en **un solo equipo**: un Nebula Pad con Ubuntu 26.04, GNOME y una placa AMD. En otras placas de video puede faltar el dato de la GPU.
+- Probado en **un solo equipo**: un Nebula Pad con Ubuntu 26.04, GNOME y una placa AMD. El código también lee placas NVIDIA e Intel, pero no está probado con ellas.
+- Con firmware reciente, las Bambu Lab pueden rechazar la pausa y la luz si no está activado su [modo desarrollador](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode), que las desconecta de la nube.
 - El instalador no toca el firmware, el WiFi ni el restablecimiento de emergencia. Renombra los servicios de Creality en `/etc/init.d` con `off.` adelante, y `quitar` los devuelve a su lugar.
 - Mientras está instalado, el Pad **no maneja impresoras Creality**.
 
@@ -82,11 +85,13 @@ Esto cambia el arranque del Pad y puede salir mal: hacelo bajo tu responsabilida
 | Conectar impresoras Bambu Lab | `python3 nebula_impresoras.py` |
 | Ver los FPS en Steam | `bash nebula_juegos.sh activar` |
 | Avisos cuando Claude o Codex piden permiso | `python3 nebula_avisos.py activar` |
+| Mostrar un aviso desde un script | `python3 nebula_avisar.py "Título" "Texto"` |
 | Volver a la interfaz de Creality | `bash nebula_instalar.sh quitar` |
 
 ## Uso del Pad
 
-- Un toque pasa a la pantalla siguiente.
+- Un toque pasa a la pantalla siguiente. Deslizar a los costados avanza o retrocede.
+- Deslizar hacia arriba o abajo cambia el brillo. Un deslizamiento largo hacia abajo apaga la pantalla; un toque la prende.
 - El botón de arriba a la derecha, apretado casi un segundo, da vuelta la imagen.
 - El dedo apoyado tres segundos reinicia el panel.
 
@@ -94,7 +99,9 @@ Esto cambia el arranque del Pad y puede salir mal: hacelo bajo tu responsabilida
 
 - Los códigos de las impresoras quedan en `~/.config/nebula`, en un archivo que solo lee tu usuario. Cada uno se envía únicamente a su impresora.
 - Para ver las cuotas, el panel lee las sesiones que Claude Code y Antigravity ya tienen abiertas en la PC. No las guarda ni las manda al Pad; cada una va solo a su propio servicio. Son consultas no documentadas, así que pueden dejar de funcionar.
-- El clima sale de [Open-Meteo](https://open-meteo.com), que recibe las coordenadas que pongas.
+- El clima sale de [Open-Meteo](https://open-meteo.com), que recibe las coordenadas que pongas y el nombre de la ciudad que busques.
+- El calendario se lee de archivos `.ics` de la PC, incluidos los de GNOME, sin usar internet. Las notificaciones del escritorio vienen apagadas; si las activás, su texto se ve en el Pad.
+- Los comandos y las direcciones web de los botones se guardan sin cifrar en `~/.config/nebula/panel.json`.
 
 ## Cómo funciona
 
