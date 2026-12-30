@@ -1,6 +1,9 @@
-# Nebula Pad como panel de PC
+<p>
+  <a href="README.md"><img src="imagenes/en-off.svg" alt="English" height="38"></a>
+  <a href="README.es.md"><img src="imagenes/es-on.svg" alt="Español" height="38"></a>
+</p>
 
-[English](README.md) · **Español**
+# Nebula Pad como panel de PC
 
 Convierte un **Creality Nebula Pad** sin uso en una pantalla táctil de escritorio para una PC con Linux, y suma una app para configurarla. No hace falta tener impresora.
 

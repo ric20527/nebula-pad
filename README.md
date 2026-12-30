@@ -1,6 +1,9 @@
-# Nebula Pad as a PC dashboard
+<p>
+  <a href="README.md"><img src="imagenes/en-on.svg" alt="English" height="38"></a>
+  <a href="README.es.md"><img src="imagenes/es-off.svg" alt="Español" height="38"></a>
+</p>
 
-**English** · [Español](README.es.md)
+# Nebula Pad as a PC dashboard
 
 Turns an unused **Creality Nebula Pad** into a touch dashboard for a Linux PC, with a desktop app to configure it. You don't need a 3D printer.
 
