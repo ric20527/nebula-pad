@@ -17,12 +17,14 @@ cat > "$HOME/.local/share/applications/uy.local.Nebula.desktop" <<F
 [Desktop Entry]
 Type=Application
 Name=Nebula
-Comment=Configurar la pantalla del Nebula Pad
+Comment=Configure the Nebula Pad screen
+Comment[es]=Configurar la pantalla del Nebula Pad
 Exec="$HOME/.local/bin/nebula-app" --carpeta "$NEBULA"
 Icon=$ICONOS/256x256/apps/uy.local.Nebula.png
 Terminal=false
 Categories=Utility;
-Keywords=pad;panel;botones;colores;brillo;
+Keywords=pad;dashboard;buttons;colors;brightness;
+Keywords[es]=pad;panel;botones;colores;brillo;
 StartupWMClass=uy.local.Nebula
 F
 ESCRITORIO="$(xdg-user-dir DESKTOP)/Nebula.desktop"
