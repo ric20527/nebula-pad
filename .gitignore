@@ -1,0 +1,9 @@
+# datos propios
+nebula_local.py
+respaldo_arranque_pad.tar.gz
+
+# se generan solos
+nebula_dibujos.zip
+__pycache__/
+app/gen/
+app/target/

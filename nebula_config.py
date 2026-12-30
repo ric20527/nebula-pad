@@ -1,0 +1,110 @@
+"""Lo que se elige en la app: se guarda en ~/.config/nebula/panel.json y el panel lo aplica solo."""
+import copy, json, os
+from pathlib import Path
+
+from nebula_local import BOTONES
+
+RUTA = Path(os.environ.get("NEBULA_CONFIG") or Path.home() / ".config/nebula/panel.json")
+PAGINAS = ("computadora", "ias", "impresoras", "programas", "reloj", "musica", "botones")
+INDICADORES = ("cpu", "gpu", "ram", "vram", "cpu_t", "gpu_t", "disco")
+BLOQUES = ("red", "discos", "curvas", "programas", "nada")
+DEFECTO = dict(
+    tema="plano", formato="plano", propio=dict(fondo="#072850", acento="#00befa"),
+    paginas=list(PAGINAS), juego=True, indicadores=["cpu", "gpu", "ram"], izquierda="red", derecha="discos",
+    botones=[dict(acceso=a, nombre=n) for a, n in BOTONES],
+    brillo=dict(dia=100, noche=50, madrugada=25, tocar=70, duerme=23, despierta=7))
+
+
+def _color(v):
+    try:
+        return isinstance(v, str) and len(v) == 7 and v[0] == "#" and int(v[1:], 16) >= 0
+    except ValueError:
+        return False
+
+
+def _entero(v, a, b):
+    return isinstance(v, int) and not isinstance(v, bool) and a <= v <= b
+
+
+def revisar(c):
+    """Configuración completa y válida: lo que venga mal queda como de fábrica."""
+    from nebula_plano import FORMATOS, TEMAS
+    r = copy.deepcopy(DEFECTO)
+    if not isinstance(c, dict):
+        return r
+    if c.get("tema") in TEMAS or c.get("tema") == "propio":
+        r["tema"] = c["tema"]
+    if c.get("formato") in FORMATOS:
+        r["formato"] = c["formato"]
+    for k in r["propio"]:
+        if isinstance(c.get("propio"), dict) and _color(c["propio"].get(k)):
+            r["propio"][k] = c["propio"][k]
+    if isinstance(c.get("paginas"), list):
+        p = list(dict.fromkeys(x for x in c["paginas"] if x in PAGINAS))
+        r["paginas"] = p or r["paginas"]  # al menos una
+    if isinstance(c.get("juego"), bool):
+        r["juego"] = c["juego"]
+    i = c.get("indicadores")
+    if isinstance(i, list) and len(i) == 3 and all(x in INDICADORES for x in i):
+        r["indicadores"] = i
+    for k in ("izquierda", "derecha"):
+        if c.get(k) in BLOQUES:
+            r[k] = c[k]
+    if isinstance(c.get("botones"), list):
+        r["botones"] = [dict(acceso=b["acceso"], nombre=b["nombre"].strip()[:40]) if isinstance(b, dict) and isinstance(b.get("nombre"), str)
+                        and b["nombre"].strip() and isinstance(b.get("acceso"), str) and b["acceso"].endswith(".desktop") and "/" not in b["acceso"]
+                        else None for b in (c["botones"] + [None] * 6)[:6]]
+    b = c.get("brillo")
+    if isinstance(b, dict):
+        for k, tope in (("dia", 100), ("noche", 100), ("madrugada", 100), ("tocar", 100)):
+            if _entero(b.get(k), 5, tope):  # nunca apagada del todo
+                r["brillo"][k] = b[k]
+        for k in ("duerme", "despierta"):
+            if _entero(b.get(k), 0, 23):
+                r["brillo"][k] = b[k]
+    return r
+
+
+def leer():
+    try:
+        return revisar(json.loads(RUTA.read_text()))
+    except (OSError, ValueError):
+        return copy.deepcopy(DEFECTO)
+
+
+def guardar(c):
+    c = revisar(c)
+    RUTA.parent.mkdir(parents=True, exist_ok=True)
+    nuevo = RUTA.with_suffix(".nuevo")
+    nuevo.write_text(json.dumps(c, ensure_ascii=False, indent=1))
+    nuevo.replace(RUTA)
+    return c
+
+
+CFG = copy.deepcopy(DEFECTO)  # la que se está usando
+
+
+def usar(c):
+    from nebula_plano import aplicar
+    CFG.clear()
+    CFG.update(c)
+    aplicar(c["tema"], c["formato"], c["propio"])
+
+
+class Vigia:
+    """Avisa cuando la app guardó algo nuevo."""
+
+    def __init__(self):
+        self.marca = None
+
+    def cambio(self):
+        try:
+            e = RUTA.stat()
+            m = (e.st_mtime_ns, e.st_size, e.st_ino)
+        except OSError:
+            m = 0
+        if m == self.marca:
+            return False
+        self.marca = m
+        usar(leer())
+        return True
