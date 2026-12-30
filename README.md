@@ -1,98 +1,104 @@
-# Nebula Pad como panel de PC
+# Nebula Pad as a PC dashboard
 
-Convierte un **Creality Nebula Pad** sin uso en una pantalla táctil de escritorio para una PC con Linux, y suma una app para configurarla. No hace falta tener impresora.
+**English** · [Español](README.es.md)
 
-![Los siete formatos](imagenes/formatos.png)
+Turns an unused **Creality Nebula Pad** into a touch dashboard for a Linux PC, with a desktop app to configure it. You don't need a 3D printer.
 
-## Qué muestra
+![The seven layouts](imagenes/formatos.png)
 
-- **Computadora:** procesador, placa de video, memoria, temperaturas, red y discos.
-- **Mis IAs:** cuánto queda de las cuotas de Claude, Codex y Antigravity.
-- **Impresoras:** hasta dos Bambu Lab por la red local, con la imagen de la pieza. Solo lee, no las maneja.
-- **Programas**, **Reloj** con clima, **Música** con volumen y **Botones** para abrir programas.
-- **Juego:** los FPS y el uso de la placa, solo mientras jugás (con Steam y MangoHud).
+> The dashboard, the app and the code comments are in Spanish. There is no translation yet.
 
-Con la PC apagada, el Pad queda como reloj con clima. El brillo baja solo de noche.
+## What it shows
 
-## La app
+- **Computer:** CPU, graphics card, memory, temperatures, network and disks.
+- **AI tools:** how much of your Claude, Codex and Antigravity quotas you have used.
+- **Printers:** up to two Bambu Lab printers over the local network, with a picture of the part. It only reads their status and can't control them.
+- **Programs**, **Clock** with weather, **Music** with volume, and **Buttons** that open programs on the PC.
+- **Game:** FPS and graphics card usage, only while you play (needs Steam and MangoHud).
 
-![La app](imagenes/app.jpg)
+When the PC is off, the Pad becomes a clock with weather. It dims itself at night.
 
-Se eligen los colores, el formato, las pantallas y su orden, las estadísticas, los botones y el brillo. Muestra cómo va a quedar antes de aplicarlo. Está hecha en Rust con [Tauri](https://tauri.app) y pesa menos de 6 MB.
+## The app
 
-## Antes de empezar
+![The app](imagenes/app.jpg)
 
-Esto cambia el arranque del Pad y puede salir mal: hacelo bajo tu responsabilidad.
+Choose the colors, layout, screens and their order, stats, buttons and brightness. It previews the result before you apply it. It is written in Rust with [Tauri](https://tauri.app), and the program is under 6 MB.
 
-- Probado en **un solo equipo**: un Nebula Pad con Ubuntu 26.04, GNOME y una placa AMD. En otras placas de video puede faltar el dato de la GPU.
-- El instalador no toca el firmware, el WiFi ni el restablecimiento de emergencia. Renombra los servicios de Creality en `/etc/init.d` con `off.` adelante, y `quitar` los devuelve a su lugar.
-- Mientras está instalado, el Pad **no maneja impresoras Creality**.
+## Before you start
 
-## Instalación
+This changes how the Pad boots, and things can go wrong. Use it at your own risk.
 
-1. Instalá lo necesario en la PC:
+- Tested on **a single setup**: one Nebula Pad with a PC running Ubuntu 26.04, GNOME and an AMD graphics card. GPU readings may be missing on other cards.
+- The installer doesn't touch the firmware, the WiFi settings or the emergency factory reset. It renames Creality's services in `/etc/init.d` with an `off.` prefix, and `quitar` (remove) puts them back.
+- While it is installed, the Pad **can't control Creality printers**.
+
+## Installation
+
+1. Install the requirements on the PC:
 
    ```bash
    sudo apt install python3-pil python3-psutil python3-gi openssh-client wireplumber fonts-ubuntu fonts-liberation-sans-narrow
    ```
 
-2. Activá la cuenta root en la configuración del Pad y dejale una clave SSH propia:
+2. Enable the root account in the Pad's settings and give it a dedicated SSH key:
 
    ```bash
    ssh-keygen -t ed25519 -f ~/.ssh/nebula_pad -N ""
-   ssh-copy-id -i ~/.ssh/nebula_pad.pub root@IP_DEL_PAD
+   ssh-copy-id -i ~/.ssh/nebula_pad.pub root@PAD_IP
    ```
 
-3. Poné la IP del Pad y tu ciudad:
+3. Set the Pad's IP address (`PAD`) and your city (`CIUDAD`, `LAT`, `LON`):
 
    ```bash
    cp nebula_local.ejemplo.py nebula_local.py
    nano nebula_local.py
    ```
 
-4. Probá sin instalar nada. Al cerrarlo con Ctrl+C vuelve la interfaz de Creality:
+4. Try it without installing anything. Press Ctrl+C to close it and return to Creality's interface:
 
    ```bash
    python3 nebula_panel.py
    ```
 
-5. Si te gusta, instalalo en el Pad (se aplica al reiniciarlo) y hacé que se abra con la PC:
+5. If you like it, install it on the Pad (it takes effect after you restart the Pad) and make it start with the PC:
 
    ```bash
    bash nebula_instalar.sh instalar
    bash nebula_inicio.sh activar
    ```
 
-6. Compilá la app. Queda en el menú y en el escritorio:
+6. Build the app. It is added to the applications menu and the desktop:
 
    ```bash
    sudo apt install cargo libwebkit2gtk-4.1-dev librsvg2-dev
    bash app/compilar.sh
    ```
 
-### Opcional
+### Optional
 
-| Para | Comando |
+| To | Command |
 |---|---|
-| Conectar impresoras Bambu Lab | `python3 nebula_impresoras.py` |
-| Ver los FPS en Steam | `bash nebula_juegos.sh activar` |
-| Avisos cuando Claude o Codex piden permiso | `python3 nebula_avisos.py activar` |
-| Volver a la interfaz de Creality | `bash nebula_instalar.sh quitar` |
+| Connect Bambu Lab printers | `python3 nebula_impresoras.py` |
+| Show FPS in Steam games | `bash nebula_juegos.sh activar` |
+| Get a notice when Claude or Codex asks for permission | `python3 nebula_avisos.py activar` |
+| Go back to Creality's interface | `bash nebula_instalar.sh quitar` |
 
-## Uso del Pad
+## Using the Pad
 
-- Un toque pasa a la pantalla siguiente.
-- El botón de arriba a la derecha, apretado casi un segundo, da vuelta la imagen.
-- El dedo apoyado tres segundos reinicia el panel.
+- Tap to go to the next screen.
+- Hold the top-right button for almost a second to rotate the image 180°.
+- Hold your finger on the screen for three seconds to restart the dashboard.
 
-## Privacidad
+## Privacy
 
-- Los códigos de las impresoras quedan en `~/.config/nebula`, en un archivo que solo lee tu usuario. Cada uno se envía únicamente a su impresora.
-- Para ver las cuotas, el panel lee las sesiones que Claude Code y Antigravity ya tienen abiertas en la PC. No las guarda ni las manda al Pad; cada una va solo a su propio servicio. Son consultas no documentadas, así que pueden dejar de funcionar.
-- El clima sale de [Open-Meteo](https://open-meteo.com), que recibe las coordenadas que pongas.
+- Printer access codes are stored in `~/.config/nebula`, in a file only your user can read. Each code is sent only to its own printer.
+- To show quotas, the dashboard reads the sessions that Claude Code and Antigravity already have open on the PC. It doesn't store them or send them to the Pad, and each one goes only to its own service. These are undocumented requests, so they may stop working.
+- Weather comes from [Open-Meteo](https://open-meteo.com), which receives the coordinates you set.
 
-## Cómo funciona
+## How it works
 
-La PC dibuja cada pantalla y la manda por un túnel SSH. En el Pad corre un programa chico en Python que la muestra, devuelve los toques y se ocupa del reloj cuando la PC no está.
+The PC draws each screen and sends it through an SSH tunnel. A small Python program on the Pad displays it, sends taps back, and runs the clock when the PC is away.
 
-Proyecto independiente, sin relación con Creality, Bambu Lab, Anthropic, OpenAI ni Google.
+## License
+
+[MIT](LICENSE). This is an independent project, not affiliated with Creality, Bambu Lab, Anthropic, OpenAI or Google.
