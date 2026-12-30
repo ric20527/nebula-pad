@@ -4,7 +4,7 @@ botón Wake-on-LAN para encender la PC) y, cuando la PC se conecta, los cuadros 
 Gestos en la pantalla:
 - Toque: avisa a la PC ("T x y"); sin PC, permite ver pronóstico o encender la PC por WoL.
 - Deslizar izquierda / derecha: cambia de pantalla en la PC ("S L" / "S R").
-- Deslizar arriba / abajo: sube o baja el brillo rápido; deslizar fuerte hacia abajo apaga la pantalla (un toque la despierta).
+- Deslizar arriba / abajo: sube o baja el brillo. De borde a borde, desde arriba de todo hasta abajo, apaga la pantalla (un toque la despierta).
 - Botón de arriba a la derecha, mantenido casi un segundo: gira la imagen 180°.
 - Dedo apoyado 3 s sin mover: sale y vuelve la interfaz de Creality (con --fijo, reinicia).
 
@@ -27,6 +27,7 @@ ZONA_GIRAR = (415, 52)  # el botón responde con x mayor e y menor que esto
 REBOTE = 0.1  # segundos: si el dedo vuelve antes, es el mismo toque
 MANTENER = 0.7  # segundos apretado para girar; un toque corto ahí es un toque común
 SWIPE_X, SWIPE_Y = 65, 55
+BORDE = 45  # para apagar, el dedo tiene que ir de un borde al otro: así no se apaga sin querer
 PAUSAR = ("Monitor", "display-server", "wifi-server")
 DIAS = "lunes martes miércoles jueves viernes sábado domingo".split()
 MESES = ("enero febrero marzo abril mayo junio julio agosto setiembre "
@@ -146,16 +147,12 @@ class Brillo:
         self.poner(ideal)
 
     def ajustar(self, delta):
-        """Sube o baja el brillo con gesto vertical; bajar del mínimo apaga la pantalla."""
+        """Sube o baja el brillo con gesto vertical, sin llegar a apagar."""
         if self.apagado and delta > 0:
             self.despertar()
             return
         base = self.ahora if self.ahora is not None else (brillo_ideal(time.time(), False) or BRILLO["dia"])
-        nuevo = base + delta
-        if delta < 0 and (base <= 10 or nuevo <= 0):
-            self.dormir()
-            return
-        nuevo = max(5, min(100, nuevo))
+        nuevo = max(min(base, 10), min(100, base + delta))
         self.apagado = False
         self.manual = nuevo
         self.manual_hasta = time.monotonic() + MANUAL_DURA
@@ -336,7 +333,7 @@ def a_pixel(cal, puntos, girada):
 
 
 def detectar_gesto(cal, puntos, girada):
-    """Devuelve ('swipe', 'L'|'R'|'U'|'D', dist) o ('tap', x, y)."""
+    """Devuelve ('swipe', 'L'|'R'|'U'|'D'|'apagar', dist) o ('tap', x, y)."""
     if len(puntos) >= 4:
         k = min(3, len(puntos) // 2)
         x0, y0 = a_pixel(cal, puntos[:k], girada)
@@ -345,7 +342,12 @@ def detectar_gesto(cal, puntos, girada):
         if abs(dx) >= SWIPE_X and abs(dx) > abs(dy) * 1.4:
             return "swipe", ("R" if dx > 0 else "L"), abs(dx)
         if abs(dy) >= SWIPE_Y and abs(dy) > abs(dx) * 1.4:
-            return "swipe", ("D" if dy > 0 else "U"), abs(dy)
+            ys = [_a_px(cal, a, b, girada)[1] for a, b in puntos]
+            # un salto de golpe es una mala lectura del panel, no un dedo deslizándose
+            if max(abs(b - a) for a, b in zip(ys, ys[1:])) <= abs(dy) * .6:
+                if ys[0] <= BORDE and ys[-1] >= H - BORDE:
+                    return "swipe", "apagar", abs(dy)
+                return "swipe", ("D" if dy > 0 else "U"), abs(dy)
     x, y = a_pixel(cal, puntos, girada)
     return "tap", x, y
 
@@ -422,10 +424,9 @@ def servir(srv, mem, largo):
                                 if direc == "U":
                                     brillo.ajustar(20)
                                 elif direc == "D":
-                                    if dist >= 130:
-                                        brillo.dormir()
-                                    else:
-                                        brillo.ajustar(-20)
+                                    brillo.ajustar(-20)
+                                elif direc == "apagar":
+                                    brillo.dormir()
                                 elif con:
                                     try:
                                         con.sendall(b"S %s\n" % direc.encode())

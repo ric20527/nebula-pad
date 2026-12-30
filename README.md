@@ -93,7 +93,7 @@ This changes how the Pad boots, and things can go wrong. Use it at your own risk
 ## Using the Pad
 
 - Tap to go to the next screen. Swipe sideways to go forward or back.
-- Swipe up or down to change the brightness. A long swipe down turns the screen off; tap to turn it on.
+- Swipe up or down to change the brightness. Swiping from the top edge all the way to the bottom turns the screen off; tap to turn it on.
 - Hold the top-right button for almost a second to rotate the image 180°.
 - Hold your finger on the screen for three seconds to restart the dashboard.
 

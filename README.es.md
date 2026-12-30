@@ -91,7 +91,7 @@ Esto cambia el arranque del Pad y puede salir mal: hacelo bajo tu responsabilida
 ## Uso del Pad
 
 - Un toque pasa a la pantalla siguiente. Deslizar a los costados avanza o retrocede.
-- Deslizar hacia arriba o abajo cambia el brillo. Un deslizamiento largo hacia abajo apaga la pantalla; un toque la prende.
+- Deslizar hacia arriba o abajo cambia el brillo. Deslizar desde el borde de arriba hasta el de abajo apaga la pantalla; un toque la prende.
 - El botón de arriba a la derecha, apretado casi un segundo, da vuelta la imagen.
 - El dedo apoyado tres segundos reinicia el panel.
 
