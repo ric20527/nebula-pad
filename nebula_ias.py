@@ -11,6 +11,8 @@ from pathlib import Path
 
 import psutil
 
+from nebula_idioma import t
+
 CASA = Path.home()
 CLAUDE = CASA / ".claude/projects"
 CODEX = CASA / ".codex/sessions"
@@ -89,7 +91,7 @@ def leer_codex():
                     v = r.get(k)
                     if v:
                         h = v["window_minutes"] / 60
-                        nombre = "Sem." if h == 168 else f"{h:.0f} h" if h < 48 else f"{h / 24:.0f} días"
+                        nombre = "Sem." if h == 168 else f"{h:.0f} h" if h < 48 else t("{} días").format(f"{h / 24:.0f}")
                         d["limites"].append((nombre, v["used_percent"], v["resets_at"]))
                 if d["limites"]:
                     d["medido"] = datetime.fromisoformat(o["timestamp"]).timestamp()

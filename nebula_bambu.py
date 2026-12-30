@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from nebula_idioma import t
+
 CONFIG = Path.home() / ".config/nebula/impresoras.json"
 CACHE = Path.home() / ".cache/nebula"  # imágenes de los últimos modelos
 PUERTO_ESTADO, PUERTO_ARCHIVOS = 8883, 990
@@ -290,13 +292,13 @@ class Impresora:
         self.conectada, self.recibido = True, time.time()
         ahora, error = self.crudo.get("gcode_state"), entero(self.crudo.get("print_error"))
         archivo = self.archivo()
-        codigo = [f"Código {error >> 16:04X}-{error & 0xFFFF:04X}"] if error else []
+        codigo = [t("Código {}").format(f"{error >> 16:04X}-{error & 0xFFFF:04X}")] if error else []
         if ahora != antes:
             if ahora != "FAILED":
                 self.detenida = False
             if ahora == "PAUSE":
                 etapa = ETAPAS.get(entero(self.crudo.get("stg_cur"), -1))
-                self._avisar("está en pausa", [archivo] + ([etapa.capitalize()] if etapa else []) + codigo,
+                self._avisar("está en pausa", [archivo] + ([t(etapa).capitalize()] if etapa else []) + codigo,
                              lambda: self.crudo.get("gcode_state") != "PAUSE")
             elif antes and ahora == "FINISH":
                 self._avisar("terminó", [archivo], lambda: self.crudo.get("gcode_state") != "FINISH")

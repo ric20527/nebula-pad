@@ -132,6 +132,7 @@ class Dibujos:
         for im in self.im.values():
             im.load()
         self.tam = self.letras["tam"]
+        self.textos = self.letras.get("textos", {})  # traducciones; en español no hacen falta
         self.color = {k: tuple(v) for k, v in self.letras["colores"].items()}
         reloj(*PRUEBA, dibujos=self)  # si algo falta, falla acá y sigue el anterior
         BRILLO.update({k: int(v) for k, v in self.letras["brillo"].items() if k in BRILLO})
@@ -153,6 +154,9 @@ class Dibujos:
             print("dibujos:", e, flush=True)
             return None
 
+    def t(self, texto):
+        return self.textos.get(texto, texto)
+
     def texto(self, im, x, y, texto, estilo, color, centrado=False):
         """y es la línea de base."""
         tira, indice = self.im["letra_" + estilo], self.letras[estilo]
@@ -170,11 +174,12 @@ PRUEBA = ("12:34", 1, 1, 0, "", (20, 0, True, 10, 30, 50))
 
 def reloj(hora, dia, mes, semana, ip, clima, dibujos=None):
     dibujos = dibujos or DIBUJOS
+    t = dibujos.t
     TEXTO, LINEA, ACENTO = (dibujos.color[k] for k in ("TEXTO", "LINEA", "ACENTO"))
     im = dibujos.im["fondo"].copy()
     g = ImageDraw.Draw(im)
     hay = hora != "--:--"
-    fecha = "%s %d de %s" % (DIAS[semana], dia, MESES[mes - 1]) if hay else "buscando la hora"
+    fecha = t("{0} {1} de {2}").format(t(DIAS[semana]), dia, t(MESES[mes - 1])) if hay else t("buscando la hora")
     dibujos.texto(im, 146, 112, hora, "hora", TEXTO, True)
     dibujos.texto(im, 146, 150, fecha, "fecha", ACENTO, True)
     if hay:  # cuánto pasó del día
@@ -188,15 +193,15 @@ def reloj(hora, dia, mes, semana, ip, clima, dibujos=None):
         icono = dibujos.im["%s_%d" % (tipo, de_dia)]
         im.paste(icono, (298, 42), icono)
         dibujos.texto(im, 372, 87, "%d°" % temp, "temp", TEXTO)
-        dibujos.texto(im, 300, 122, texto.capitalize(), "medio", TEXTO)
-        dibujos.texto(im, 300, 141, "mín %d°   máx %d°" % (mini, maxi), "chico", LINEA)
+        dibujos.texto(im, 300, 122, t(texto).capitalize(), "medio", TEXTO)
+        dibujos.texto(im, 300, 141, t("mín {}°   máx {}°").format(mini, maxi), "chico", LINEA)
         if lluvia is not None:
-            dibujos.texto(im, 300, 159, "lluvia %d%%" % lluvia, "chico", LINEA)
+            dibujos.texto(im, 300, 159, t("lluvia {}%").format(lluvia), "chico", LINEA)
     else:
-        dibujos.texto(im, 300, 80, "sin datos del clima", "chico", LINEA)
+        dibujos.texto(im, 300, 80, t("sin datos del clima"), "chico", LINEA)
     dibujos.texto(im, 62, 258, "Nebula Pad", "medio", dibujos.color["PIE_TEXTO"], True)
-    dibujos.texto(im, 225, 258, "PC sin conectar", "chico", dibujos.color["PIE_TEXTO"], True)
-    dibujos.texto(im, 402, 258, ip or "sin WiFi", "chico", dibujos.color["PIE_LINEA"], True)
+    dibujos.texto(im, 225, 258, t("PC sin conectar"), "chico", dibujos.color["PIE_TEXTO"], True)
+    dibujos.texto(im, 402, 258, ip or t("sin WiFi"), "chico", dibujos.color["PIE_LINEA"], True)
     return im.convert("RGBA").tobytes("raw", "BGRA")
 
 

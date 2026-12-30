@@ -2,6 +2,7 @@
 import copy, json, os
 from pathlib import Path
 
+import nebula_idioma
 from nebula_local import BOTONES
 
 RUTA = Path(os.environ.get("NEBULA_CONFIG") or Path.home() / ".config/nebula/panel.json")
@@ -9,7 +10,7 @@ PAGINAS = ("computadora", "ias", "impresoras", "programas", "reloj", "musica", "
 INDICADORES = ("cpu", "gpu", "ram", "vram", "cpu_t", "gpu_t", "disco")
 BLOQUES = ("red", "discos", "curvas", "programas", "nada")
 DEFECTO = dict(
-    tema="plano", formato="plano", propio=dict(fondo="#072850", acento="#00befa"),
+    idioma=nebula_idioma.de_la_pc(), tema="plano", formato="plano", propio=dict(fondo="#072850", acento="#00befa"),
     paginas=list(PAGINAS), juego=True, indicadores=["cpu", "gpu", "ram"], izquierda="red", derecha="discos",
     botones=[dict(acceso=a, nombre=n) for a, n in BOTONES],
     brillo=dict(dia=100, noche=50, madrugada=25, tocar=70, duerme=23, despierta=7))
@@ -32,6 +33,8 @@ def revisar(c):
     r = copy.deepcopy(DEFECTO)
     if not isinstance(c, dict):
         return r
+    if c.get("idioma") in nebula_idioma.IDIOMAS:
+        r["idioma"] = c["idioma"]
     if c.get("tema") in TEMAS or c.get("tema") == "propio":
         r["tema"] = c["tema"]
     if c.get("formato") in FORMATOS:
@@ -88,6 +91,7 @@ def usar(c):
     from nebula_plano import aplicar
     CFG.clear()
     CFG.update(c)
+    nebula_idioma.usar(c["idioma"])
     aplicar(c["tema"], c["formato"], c["propio"])
 
 

@@ -23,7 +23,7 @@ Con la PC apagada, el Pad queda como reloj con clima. El brillo baja solo de noc
 
 ![La app](imagenes/app.jpg)
 
-Se eligen los colores, el formato, las pantallas y su orden, las estadísticas, los botones y el brillo. Muestra cómo va a quedar antes de aplicarlo. Está hecha en Rust con [Tauri](https://tauri.app) y pesa menos de 6 MB.
+Se eligen el idioma (inglés o español), los colores, el formato, las pantallas y su orden, las estadísticas, los botones y el brillo. Muestra cómo va a quedar antes de aplicarlo. La primera vez usa el español si la PC está en español; si no, el inglés. Está hecha en Rust con [Tauri](https://tauri.app) y pesa menos de 6 MB.
 
 ## Antes de empezar
 

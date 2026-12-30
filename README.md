@@ -7,9 +7,9 @@
 
 Turns an unused **Creality Nebula Pad** into a touch dashboard for a Linux PC, with a desktop app to configure it. You don't need a 3D printer.
 
-![The seven layouts](imagenes/formatos.png)
+![The seven layouts](imagenes/formatos-en.png)
 
-> The dashboard, the app and the code comments are in Spanish. There is no translation yet.
+> The dashboard and the app are available in English and Spanish. Terminal messages and code comments are only in Spanish.
 
 ## What it shows
 
@@ -23,9 +23,9 @@ When the PC is off, the Pad becomes a clock with weather. It dims itself at nigh
 
 ## The app
 
-![The app](imagenes/app.jpg)
+![The app](imagenes/app-en.jpg)
 
-Choose the colors, layout, screens and their order, stats, buttons and brightness. It previews the result before you apply it. It is written in Rust with [Tauri](https://tauri.app), and the program is under 6 MB.
+Choose the language, colors, layout, screens and their order, stats, buttons and brightness. It previews the result before you apply it. The first time, it uses Spanish if your PC does, and English otherwise. It is written in Rust with [Tauri](https://tauri.app), and the program is under 6 MB.
 
 ## Before you start
 

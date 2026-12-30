@@ -6,6 +6,7 @@ acceso a carpetas de Codex, que no pasan por el hook, su registro de sesión.
 import json, os, re, socket, threading, time
 from pathlib import Path
 
+from nebula_idioma import t
 from nebula_plano import C, ancho, letra, mono, partir, recortar, titulo
 
 RUTA = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "nebula-avisos.sock")
@@ -60,8 +61,8 @@ class AvisoImpresora:
     herramienta = carpeta = ""
 
     def __init__(self, nombre, que, lineas, resuelto):
-        self.titulo = visible(f"{nombre} {que}")
-        self.lineas = [r for t in lineas for r in partir(visible(t).replace("\n", " "), letra(20), 450)]
+        self.titulo = visible(f"{nombre} {t(que)}")
+        self.lineas = [r for q in lineas for r in partir(visible(q).replace("\n", " "), letra(20), 450)]
         self.desde, self.visto, self.resuelto = time.monotonic(), None, resuelto
         # lo que terminó se olvida solo; una pausa o una falla queda hasta que la atiendas
         self.dura = DURA if que == "terminó" else float("inf")
@@ -76,7 +77,7 @@ class Aviso:
     def __init__(self, pedido):
         self.ia = pedido["ia"]
         nombre = str(pedido.get("tool_name") or "?")
-        self.titulo = f"{self.ia} " + ("te pregunta algo" if nombre in PREGUNTAS else "pide permiso")
+        self.titulo = t("{} te pregunta algo" if nombre in PREGUNTAS else "{} pide permiso").format(self.ia)
         self.herramienta = visible(nombre).replace("\n", " ")
         self.carpeta = visible(str(pedido.get("cwd") or "")).replace("\n", " ")
         self.lineas = [r[i:i + ANCHO] for r in visible(detalle(pedido)).split("\n") for i in range(0, len(r) or 1, ANCHO)]
@@ -141,9 +142,9 @@ def pedido_codex(o):
         return None
     motivo = re.search(r'"?reason"?\s*:\s*(["\'`])((?:\\.|(?!\1).)*)\1', texto, re.S)
     rutas = list(dict.fromkeys(re.findall(r'["\'`](/[^"\'`\n]*)["\'`]', texto)))
-    partes = ["Acceso a: " + ", ".join(rutas)] if rutas else []
+    partes = [t("Acceso a: {}").format(", ".join(rutas))] if rutas else []
     partes.append(motivo.group(2).replace('\\"', '"').replace("\\n", "\n") if motivo else texto)
-    return {"ia": "Codex", "tool_name": "Pide acceso", "tool_input": {"pedido": "\n".join(partes)}}
+    return {"ia": "Codex", "tool_name": t("Pide acceso"), "tool_input": {"pedido": "\n".join(partes)}}
 
 
 class Permisos:
@@ -248,7 +249,7 @@ def dibujar_aviso(p, a, cuantos):
     if p.f == "laboratorio":
         p.giro = C.PIE_LINEA
     p.caja(5, 5, 432, 40, a.color)
-    p.texto(15, 23, recortar(a.titulo + (f"  (1 de {cuantos})" if cuantos > 1 else ""), titulo(21), 408), titulo(21), C.BASE, "lm")
+    p.texto(15, 23, recortar(t("{}  (1 de {})").format(a.titulo, cuantos) if cuantos > 1 else a.titulo, titulo(21), 408), titulo(21), C.BASE, "lm")
     y = 64
     if a.herramienta or a.carpeta:
         nombre = recortar(a.herramienta, titulo(16), 250)
@@ -260,11 +261,11 @@ def dibujar_aviso(p, a, cuantos):
             carpeta = "…" + carpeta
         p.texto(466, y - 5, carpeta, letra(13), C.LINEA, "rs")
         y += 18
-    lineas = a.lineas if len(a.lineas) <= LINEAS else a.lineas[:LINEAS - 1] + ["… sigue en la PC"]
+    lineas = a.lineas if len(a.lineas) <= LINEAS else a.lineas[:LINEAS - 1] + [t("… sigue en la PC")]
     grande = not a.herramienta and len(lineas) <= 5  # los de impresora son cortos
-    for i, t in enumerate(lineas):
+    for i, renglon in enumerate(lineas):
         if grande:
-            p.texto(15, y + 12 + i * 28, recortar(t, letra(20), 450), letra(20))
+            p.texto(15, y + 12 + i * 28, recortar(renglon, letra(20), 450), letra(20))
         else:
-            p.texto(14, y + i * 17, t, mono(14))
-    p.rotulo([(235, a.pie, titulo(17), a.color), (0, "tocá la pantalla para cerrar", letra(14), C.LINEA)])
+            p.texto(14, y + i * 17, renglon, mono(14))
+    p.rotulo([(235, t(a.pie), titulo(17), a.color), (0, t("tocá la pantalla para cerrar"), letra(14), C.LINEA)])

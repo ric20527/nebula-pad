@@ -9,7 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-import nebula_botones, nebula_config, nebula_panel, nebula_plano
+import nebula_botones, nebula_config, nebula_idioma, nebula_panel, nebula_plano
+from nebula_idioma import t
 
 try:
     import gi
@@ -46,7 +47,7 @@ def pieza_ejemplo():
 
 
 class Ejemplo:
-    """Lo mismo que nebula_panel.Datos, inventado."""
+    """Lo mismo que nebula_panel.Datos, inventado, en el idioma que se esté usando."""
 
     def __init__(self):
         ahora = self.ahora = time.time()
@@ -58,7 +59,7 @@ class Ejemplo:
                    antigravity=dict(abierta=True, ultima=ahora - 300),
                    cuota_antigravity=dict(limites=[("Gemini", {"5 h": (20, ahora + 7000), "Sem.": (35, ahora + 4 * dia)}),
                                                    ("Claude", {"5 h": (84, ahora + 5000), "Sem.": (50, ahora + 4 * dia)})], medido=ahora - 90),
-                   qwen=dict(estado="cargado", modelo="Qwen3 Coder", velocidad=47, total=52e3))
+                   qwen=dict(estado="listo", modelo="Qwen3 Coder", velocidad=47, total=52e3))
 
         class Ias:
             datos = ias
@@ -69,7 +70,7 @@ class Ejemplo:
 
         class Musica:
             def ver(self):
-                return dict(suena=True, titulo="Canción de ejemplo", artista="Artista", programa="Spotify", pos=83, largo=214,
+                return dict(suena=True, titulo=t("Canción de ejemplo"), artista=t("Artista"), programa="Spotify", pos=83, largo=214,
                             ant=True, sig=True, pausa=True, tapa=None, volumen=64, mudo=False)
 
         class Botones:
@@ -80,7 +81,7 @@ class Ejemplo:
             imagen = pieza_ejemplo()
 
             def __init__(self, **k):
-                self.v = dict(dict(nombre="Impresora 1", conectada=True, estado="imprimiendo", codigo="RUNNING", activa=True, archivo="Engranaje",
+                self.v = dict(dict(nombre=t("Impresora {}").format(1), conectada=True, estado="imprimiendo", codigo="RUNNING", activa=True, archivo=t("Engranaje"),
                                    pct=62, falta=4980, termina=ahora + 4980, capa=118, capas=190, boquilla=220, cama=60), **k)
 
             def ver(self):
@@ -88,7 +89,7 @@ class Ejemplo:
 
         class Impresoras:
             elegida = None
-            lista = [Impresora(), Impresora(nombre="Impresora 2", estado="terminó", codigo="FINISH", activa=False, pct=100, falta=0, capa=80, capas=80)]
+            lista = [Impresora(), Impresora(nombre=t("Impresora {}").format(2), estado="terminó", codigo="FINISH", activa=False, pct=100, falta=0, capa=80, capas=80)]
 
         self.ias, self.clima, self.musica, self.botones, self.impresoras = Ias, Clima(), Musica(), Botones(), Impresoras
 
@@ -96,9 +97,9 @@ class Ejemplo:
         return [("firefox", 6.2, 2.1 * G), ("claude", 4.1, 1.2 * G), ("steam", 2.4, .8 * G), ("gnome-shell", 1.6, .5 * G), ("code", 1.1, .9 * G), ("spotify", .7, .4 * G)]
 
     def medidas(self):
-        juego = dict(nombre="Juego de ejemplo", desde=self.ahora - 2900, fps=118.0, bajo=87, hist=onda(112, 16), gpu_w=214, gpu_mhz=2840, cpu_mhz=4700)
+        juego = dict(nombre=t("Juego de ejemplo"), desde=self.ahora - 2900, fps=118.0, bajo=87, hist=onda(112, 16), gpu_w=214, gpu_mhz=2840, cpu_mhz=4700)
         return dict(cpu=37.0, cpu_t=58.0, gpu=64, gpu_t=61.0, ram=Ram(32 * G, 18.6 * G, 42.0), baja=4.2e6, sube=8.6e5,
-                    discos=[("Sistema", 46.0, 304e9), ("Datos", 71.0, 580e9)], vram=[7.4 * G, 16 * G], juego=juego)
+                    discos=[(t("Sistema"), 46.0, 304e9), (t("Datos"), 71.0, 580e9)], vram=[7.4 * G, 16 * G], juego=juego)
 
 
 def png(im, ancho=None):
@@ -111,21 +112,30 @@ def png(im, ancho=None):
 
 class Ayudante:
     def __init__(self):
-        self.datos = Ejemplo()
-        self.d = self.datos.medidas()
+        self.ejemplos = {}  # idioma -> (datos, medidas)
 
     def _dibujar(self, cfg, pagina):
-        nebula_config.usar(nebula_config.revisar(cfg))
+        cfg = nebula_config.revisar(cfg)
+        nebula_config.usar(cfg)
+        if cfg["idioma"] not in self.ejemplos:
+            e = Ejemplo()
+            self.ejemplos[cfg["idioma"]] = e, e.medidas()
+        datos, medidas = self.ejemplos[cfg["idioma"]]
         i = nebula_panel.JUEGO if pagina == "juego" else nebula_config.PAGINAS.index(pagina)
-        d = self.d if pagina == "juego" else dict(self.d, juego=None)
-        return nebula_panel.dibujar(d, self.datos, i, True)
+        d = medidas if pagina == "juego" else dict(medidas, juego=None)
+        return nebula_panel.dibujar(d, datos, i, True)
 
-    def info(self, _):
+    def info(self, p):
+        c = nebula_config.leer()
+        idioma = p.get("idioma")  # solo viene cuando se elige uno; la primera vez la ventana todavía no lo sabe
+        nebula_idioma.usar(idioma if idioma in nebula_idioma.IDIOMAS else c["idioma"])
         return dict(
-            temas=[dict(id=k, nombre=v[0], colores=v[1:]) for k, v in nebula_plano.TEMAS.items()],
-            formatos=[dict(id=k, nombre=n, detalle=t, tema=dict(laboratorio="laboratorio", bloques="vivo").get(k)) for k, (n, t) in nebula_plano.FORMATOS.items()],
-            paginas=[dict(id=k, nombre=n) for k, n in NOMBRES.items()],
-            config=nebula_config.leer(), defecto=nebula_config.DEFECTO)
+            idioma=idioma, juego=t("Juego"),
+            idiomas=[dict(id=k, nombre=n) for k, n in nebula_idioma.IDIOMAS.items()],
+            temas=[dict(id=k, nombre=t(v[0]), colores=v[1:]) for k, v in nebula_plano.TEMAS.items()],
+            formatos=[dict(id=k, nombre=t(n), detalle=t(detalle), tema=dict(laboratorio="laboratorio", bloques="vivo").get(k)) for k, (n, detalle) in nebula_plano.FORMATOS.items()],
+            paginas=[dict(id=k, nombre=t(n)) for k, n in NOMBRES.items()],
+            config=c, defecto=nebula_config.DEFECTO)
 
     def vista(self, p):
         return png(self._dibujar(p["config"], p["pagina"]))

@@ -25,17 +25,13 @@ from nebula_clima import CIUDAD, CODIGOS, Clima
 from nebula_bambu import Impresoras
 from nebula_config import CFG, PAGINAS as CLAVES, Vigia, leer as leer_config, usar as usar_config
 from nebula_ias import Ias
+from nebula_idioma import dia_corto, fecha_corta, fecha_larga, t
 from nebula_juego import Juego
 from nebula_local import PAD
 from nebula_musica import Musica
 from nebula_permisos import Permisos, dibujar_aviso
 from nebula_plano import (C, PIE, Plano, alerta, ancho, entra, fondo_reloj, generar, icono, identidad, legible, letra,
                           letras_reloj, modelo, partir, recortar, titulo)
-
-DIAS_LARGOS = "lunes martes miércoles jueves viernes sábado domingo".split()
-MESES_LARGOS = ("enero febrero marzo abril mayo junio julio agosto setiembre "
-                "octubre noviembre diciembre").split()
-DIAS = "lun mar mié jue vie sáb dom".split()
 
 
 def leer_num(ruta):
@@ -123,7 +119,7 @@ class Datos:
                     u = psutil.disk_usage(p.mountpoint)
                 except OSError:
                     continue
-                nombre = "Sistema" if p.mountpoint == "/" else os.path.basename(p.mountpoint)
+                nombre = t("Sistema") if p.mountpoint == "/" else os.path.basename(p.mountpoint)
                 discos.append((nombre, u.percent, u.free))
         baja, sube = self._red()
         d = dict(cpu=psutil.cpu_percent(), cpu_t=temp("k10temp") or temp("coretemp"),
@@ -137,13 +133,13 @@ class Datos:
 
 def indicador(que, d):
     """(nombre, valor de 0 a 100, dato chico, color, color del dato)"""
-    def grados(t):
-        return "" if t is None else f"{t:.0f} °C"
+    def grados(g):
+        return "" if g is None else f"{g:.0f} °C"
 
     gib = 1024 ** 3
     if que in ("cpu", "gpu"):
-        t = d[que + "_t"]
-        return que.upper(), d[que], grados(t), alerta(d[que], 80, 92), alerta(t, 75, 88, C.TEXTO)
+        g = d[que + "_t"]
+        return que.upper(), d[que], grados(g), alerta(d[que], 80, 92), alerta(g, 75, 88, C.TEXTO)
     if que in ("cpu_t", "gpu_t"):
         return "Temp. " + que[:3].upper(), d[que], "°C", alerta(d[que], 75, 88), None
     if que == "ram":
@@ -154,17 +150,17 @@ def indicador(que, d):
         usada, total = d["vram"]
         return "VRAM", 100 * usada / total, f"{usada / gib:.1f} GB", alerta(100 * usada / total, 85, 95), None
     if not d["discos"]:
-        return "Disco", None, "", None, None
+        return t("Disco"), None, "", None, None
     _, pct, libre = d["discos"][0]
-    return "Disco", pct, f"{libre / 1e9:.0f} GB", alerta(pct, 80, 92), None
+    return t("Disco"), pct, f"{libre / 1e9:.0f} GB", alerta(pct, 80, 92), None
 
 
 def bloque(p, x, que, d, datos):
     """Media franja de abajo de la página de la computadora: de x a x + 217."""
     hist, f = datos.hist, letra(14)
     if que == "red":
-        p.texto(x, 170, "Red", titulo(16))
-        baja, sube = "baja " + tasa(d["baja"]), "sube " + tasa(d["sube"])
+        p.texto(x, 170, t("Red"), titulo(16))
+        baja, sube = t("baja {}").format(tasa(d["baja"])), t("sube {}").format(tasa(d["sube"]))
         f = min(entra(baja, 14, 88, letra), entra(sube, 14, 88, letra), key=lambda q: q.size)
         p.texto(x + 217, 170, sube, f, C.SEGUNDO, "rs")
         p.texto(x + 123, 170, baja, f, C.ACENTO, "rs")
@@ -172,7 +168,7 @@ def bloque(p, x, que, d, datos):
         p.curva(x, 180, 217, 50, hist["baja"], tope, C.ACENTO)
         p.curva(x, 180, 217, 50, hist["sube"], tope, C.SEGUNDO, 1.2)
     elif que == "curvas":
-        p.texto(x, 170, "Uso", titulo(16))
+        p.texto(x, 170, t("Uso"), titulo(16))
         p.texto(x + 150, 170, f"CPU {d['cpu']:.0f}%", f, C.ACENTO, "rs")
         p.texto(x + 217, 170, "GPU --" if d["gpu"] is None else f"GPU {d['gpu']:.0f}%", f, C.SEGUNDO, "rs")
         p.curva(x, 180, 217, 50, hist["cpu"], 100, C.ACENTO)
@@ -181,7 +177,7 @@ def bloque(p, x, que, d, datos):
         for i, (nombre, pct, libre) in enumerate(d["discos"]):
             y = 170 + i * 36
             p.texto(x, y, recortar(nombre.capitalize(), titulo(16), 110), titulo(16))
-            p.texto(x + 217, y, f"{libre / 1e9:.0f} GB libres", f, C.LINEA, "rs")
+            p.texto(x + 217, y, t("{} GB libres").format(f"{libre / 1e9:.0f}"), f, C.LINEA, "rs")
             p.barra(x, y + 7, 217, 10, pct, alerta(pct, 80, 92))
     elif que == "programas":
         for i, (nombre, pct, _) in enumerate(sorted(datos.procesos(), key=lambda q: -q[1])[:2]):
@@ -208,7 +204,7 @@ def pagina_procesos(p, d, datos):
     procs = datos.procesos()
     p.zonas((5, 5, 240, PIE), (240, 5, 475, PIE))
     for x, nombre, col in ((14, "Procesador", 1), (250, "Memoria", 2)):
-        p.texto(x, 27, nombre, titulo(17))
+        p.texto(x, 27, t(nombre), titulo(17))
         for i, q in enumerate(sorted(procs, key=lambda q: -q[col])[:5]):
             y = 55 + i * 38
             if col == 1:
@@ -225,7 +221,7 @@ def pagina_reloj(p, d, datos):
     fondo_reloj(p)
     l = letras_reloj()
     p.texto(146, 112, n.strftime("%H:%M"), l["hora"], C.TEXTO, "ms")
-    p.texto(146, 150, f"{DIAS_LARGOS[n.weekday()]} {n.day} de {MESES_LARGOS[n.month - 1]}", l["fecha"], C.ACENTO, "ms")
+    p.texto(146, 150, fecha_larga(n.weekday(), n.day, n.month), l["fecha"], C.ACENTO, "ms")
     x = 18 + 444 * (n.hour * 60 + n.minute) / 1440
     p.linea((18, 189, x, 189), C.ACENTO, 3)
     p.poligono((x - 6, 180, x + 6, 180, x, 195), C.TEXTO)
@@ -236,18 +232,18 @@ def pagina_reloj(p, d, datos):
         texto, tipo = CODIGOS.get(codigo, ("sin datos", "nube"))
         p.pegar(icono(tipo, dia), 298, 42)
         p.texto(372, 87, f"{temp}°", l["temp"])
-        p.texto(300, 122, recortar(texto.capitalize(), titulo(16), 168), titulo(16))
-        p.texto(300, 141, f"mín {mini}°   máx {maxi}°", letra(14), C.LINEA)
+        p.texto(300, 122, recortar(t(texto).capitalize(), titulo(16), 168), titulo(16))
+        p.texto(300, 141, t("mín {}°   máx {}°").format(mini, maxi), letra(14), C.LINEA)
         if lluvia is not None:
-            p.texto(300, 159, f"lluvia {lluvia}%", letra(14), C.LINEA)
+            p.texto(300, 159, t("lluvia {}%").format(lluvia), letra(14), C.LINEA)
     else:
-        p.texto(300, 80, "sin datos del clima", letra(14), C.LINEA)
+        p.texto(300, 80, t("sin datos del clima"), letra(14), C.LINEA)
     seg = int(time.time() - psutil.boot_time())
     dias, h, m = seg // 86400, seg // 3600 % 24, seg // 60 % 60
     activa = f"{dias} d {h} h" if dias else f"{h} h {m} min"
     cpu = f"CPU {d['cpu']:.0f}%" + (f"  {d['cpu_t']:.0f} °C" if d["cpu_t"] is not None else "")
     return [(115, cpu, letra(14), C.TEXTO), (90, f"RAM {d['ram'].percent:.0f}%", letra(14), C.TEXTO),
-            (155, "encendida " + activa, letra(14), C.TEXTO)]
+            (155, t("encendida {}").format(activa), letra(14), C.TEXTO)]
 
 
 def corto(n):
@@ -262,8 +258,8 @@ def lapso(seg):
     return f"{m} min" if m < 60 else f"{m // 60} h {m % 60} min" if m < 1440 else f"{m // 1440} d {m % 1440 // 60} h"
 
 
-def hace(t):
-    return "sin actividad" if not t else "recién" if time.time() - t < 60 else "hace " + lapso(time.time() - t)
+def hace(m):
+    return t("sin actividad") if not m else t("recién") if time.time() - m < 60 else t("hace {}").format(lapso(time.time() - m))
 
 
 def pagina_ias(p, d, datos):
@@ -279,49 +275,49 @@ def pagina_ias(p, d, datos):
             p.circulo(fin - ancho(estado, media) - 9, y + 16, 3, C.ACENTO, None)
 
     def sesiones(n):
-        return "en pausa" if not n else "trabajando" if n == 1 else f"{n} trabajando"
+        return t("en pausa") if not n else t("trabajando") if n == 1 else t("{} trabajando").format(n)
 
     def periodo(pct, vence):
         """(porcentaje, cuándo renueva); en cero si el período ya terminó."""
         if vence is not None and vence <= ahora:
-            return 0, "renovado"
-        return pct, "" if vence is None else "renueva en " + lapso(vence - ahora)
+            return 0, t("renovado")
+        return pct, "" if vence is None else t("renueva en {}").format(lapso(vence - ahora))
 
     def filas(x, y, limites):
         for i, (nombre, pct, vence) in enumerate(limites[:2]):
             pct, cuando = periodo(pct, vence)
             b = y + 42 + i * 32
-            p.texto(x + 10, b, nombre.rstrip("."), titulo(15))
+            p.texto(x + 10, b, t(nombre).rstrip("."), titulo(15))
             p.barra(x + 46, b - 10, 134, 9, pct, alerta(pct, 80, 95))
             p.texto(x + 226, b, f"{pct:.0f}%", titulo(17), C.TEXTO, "rs")
             p.texto(x + 46, b + 13, cuando, chica, C.LINEA)
 
     c, q = ias.get("claude"), ias.get("cuota_claude") or {}
-    caja(5, 5, "Claude", sesiones(c["activas"]) if c else "leyendo", bool(c and c["activas"]))
+    caja(5, 5, "Claude", sesiones(c["activas"]) if c else t("leyendo"), bool(c and c["activas"]))
     if c and q.get("limites"):
         filas(5, 5, q["limites"])
-        pie = q["motivo"] or f"{corto(c['salida'])} escritos hoy, dato {hace(q['medido'])}"
+        pie = t(q["motivo"]) if q["motivo"] else t("{} escritos hoy, dato {}").format(corto(c["salida"]), hace(q["medido"]))
         p.texto(15, 113, recortar(pie, chica, 216), chica, C.LINEA)
     elif c:
         p.texto(15, 66, corto(c["salida"]), titulo(34))
-        p.texto(23 + ancho(corto(c["salida"]), titulo(34)), 66, "escritos hoy", media, C.LINEA)
-        p.texto(15, 88, f"{corto(c['entrada'])} leídos", media, C.LINEA)
-        p.texto(15, 108, recortar(q.get("motivo") or hace(c["ultima"]), media, 216), media, C.LINEA)
+        p.texto(23 + ancho(corto(c["salida"]), titulo(34)), 66, t("escritos hoy"), media, C.LINEA)
+        p.texto(15, 88, t("{} leídos").format(corto(c["entrada"])), media, C.LINEA)
+        p.texto(15, 108, recortar(t(q["motivo"]) if q.get("motivo") else hace(c["ultima"]), media, 216), media, C.LINEA)
 
     c = ias.get("codex")
-    caja(240, 5, "Codex", sesiones(c["activas"]) if c else "leyendo", bool(c and c["activas"]))
+    caja(240, 5, "Codex", sesiones(c["activas"]) if c else t("leyendo"), bool(c and c["activas"]))
     if c:
         filas(240, 5, c["limites"])
-        p.texto(250, 113, ("dato " + hace(c["medido"])) if c["limites"] else "sin datos de uso", chica, C.LINEA)
+        p.texto(250, 113, t("dato {}").format(hace(c["medido"])) if c["limites"] else t("sin datos de uso"), chica, C.LINEA)
 
     c, q = ias.get("antigravity"), ias.get("cuota_antigravity") or {}
-    caja(5, 121, "Antigravity", ("abierta" if c["abierta"] else "cerrada") if c else "leyendo", bool(c and c["abierta"]))
+    caja(5, 121, "Antigravity", t("abierta" if c["abierta"] else "cerrada") if c else t("leyendo"), bool(c and c["abierta"]))
     if q.get("limites"):
         color = C.LINEA if ahora - q["medido"] > 300 else C.TEXTO  # apagado si el dato es viejo
         for i, (grupo, plazos) in enumerate(q["limites"][:2]):
             b = 164 + i * 36
             p.texto(15, b, recortar(grupo, titulo(15), 50), titulo(15), color)
-            for x, plazo, nombre in ((68, "5 h", "5 h"), (153, "Sem.", "Sem")):
+            for x, plazo, nombre in ((68, "5 h", "5 h"), (153, "Sem.", t("Sem"))):
                 if plazo not in plazos:  # pausado mientras rige el otro límite
                     p.caja(x, b - 10, x + 78, b - 2)
                     p.texto(x, b + 13, f"{nombre} --", chica, C.LINEA)
@@ -329,25 +325,25 @@ def pagina_ias(p, d, datos):
                 pct, cuando = periodo(*plazos[plazo])
                 p.barra(x, b - 10, 78, 8, pct, alerta(pct, 80, 95))
                 p.texto(x, b + 13, f"{nombre} {pct:.0f}%", letra(13, 700), color)
-                falta = cuando.replace("renueva en ", "").replace(" min", " m")
+                falta = cuando.replace(t("renueva en {}").format(""), "").replace(" min", " m")
                 libre = 78 - ancho(f"{nombre} {pct:.0f}% ", letra(13, 700))
                 if ancho(falta, letra(12)) <= libre:
                     p.texto(x + 78, b + 13, falta, letra(12), C.LINEA, "rs")
                 elif " " in falta:  # "3 d 11 h" -> "3 d"
                     p.texto(x + 78, b + 13, " ".join(falta.split()[:2]), letra(12), C.LINEA, "rs")
-        p.texto(15, 231, "dato " + hace(q["medido"]), chica, C.LINEA)
+        p.texto(15, 231, t("dato {}").format(hace(q["medido"])), chica, C.LINEA)
     elif c:
-        p.texto(15, 170, "Última actividad", media, C.LINEA)
+        p.texto(15, 170, t("Última actividad"), media, C.LINEA)
         p.texto(15, 194, hace(c["ultima"]).capitalize(), titulo(21))
 
     c = ias.get("qwen")
-    caja(240, 121, "Local", c["estado"] if c else "leyendo", bool(c and c.get("modelo")))
+    caja(240, 121, "Local", t(c["estado"]) if c else t("leyendo"), bool(c and c.get("modelo")))
     if c and c.get("modelo"):
         p.texto(250, 162, recortar(c["modelo"], media, 216), media, C.LINEA)
         v = f"{c['velocidad']:.0f}" if c["velocidad"] else "--"
         p.texto(250, 201, v, titulo(36))
         p.texto(258 + ancho(v, titulo(36)), 201, "tokens/s", media, C.LINEA)
-        p.texto(250, 226, f"{corto(c['total'])} escritos desde que cargó", chica, C.LINEA)
+        p.texto(250, 226, t("{} escritos desde que cargó").format(corto(c["total"])), chica, C.LINEA)
     elif c:
         p.texto(250, 170, "Radiance (Qwen)", media, C.LINEA)
 
@@ -374,9 +370,9 @@ def sin_pieza(p, cx, cy, r):
 
 
 def cuando_termina(v):
-    t = time.localtime(v["termina"])
-    dia = "" if t.tm_yday == time.localtime().tm_yday else DIAS[t.tm_wday] + " "
-    return f"{dia}{t.tm_hour:02d}:{t.tm_min:02d}"
+    h = time.localtime(v["termina"])
+    dia = "" if h.tm_yday == time.localtime().tm_yday else dia_corto(h.tm_wday) + " "
+    return f"{dia}{h.tm_hour:02d}:{h.tm_min:02d}"
 
 
 def color_estado(v):
@@ -404,13 +400,13 @@ def pagina_impresoras(p, d, datos):
             p.linea((30, 16, 30, 212), C.EJE, .8)
             if v["capa"]:
                 p.cota(30, 212, 30, 212 - 196 * min(1, v["capa"] / v["capas"]), color_estado(v), 1.6)
-        texto = f"{v['pct']}%, faltan {lapso(v['falta'])}" if v["codigo"] == "RUNNING" and v["conectada"] else v["estado"].capitalize()
-        return [(85, v["nombre"], titulo(16), C.TEXTO), (205, v["archivo"] if v["codigo"] not in (None, "IDLE") else "Sin impresión", letra(14), C.LINEA),
+        texto = t("{}%, faltan {}").format(v["pct"], lapso(v["falta"])) if v["codigo"] == "RUNNING" and v["conectada"] else t(v["estado"]).capitalize()
+        return [(85, v["nombre"], titulo(16), C.TEXTO), (205, v["archivo"] if v["codigo"] not in (None, "IDLE") else t("Sin impresión"), letra(14), C.LINEA),
                 (180, texto, titulo(15), color_estado(v))]
     p.zonas((5, 5, 475, 121), (5, 121, 475, PIE))
     if not imp.lista:
-        p.texto(240, 70, "Falta conectar las impresoras", titulo(20), C.TEXTO, "ms")
-        p.texto(240, 160, "En la PC: python3 nebula_impresoras.py", letra(15), C.LINEA, "ms")
+        p.texto(240, 70, t("Falta conectar las impresoras"), titulo(20), C.TEXTO, "ms")
+        p.texto(240, 160, t("En la PC: python3 nebula_impresoras.py"), letra(15), C.LINEA, "ms")
     for i, q in enumerate(imp.lista):
         y, v = 5 + i * 116, q.ver()
         color = color_estado(v)
@@ -421,9 +417,9 @@ def pagina_impresoras(p, d, datos):
             sin_pieza(p, 68, y + 58, 34)
         p.texto(152, y + 25, v["nombre"], titulo(22))
         if quieta:
-            p.texto(152, y + 52, v["estado"].capitalize(), titulo(17), color)
+            p.texto(152, y + 52, t(v["estado"]).capitalize(), titulo(17), color)
             if v["conectada"]:
-                p.texto(152, y + 98, f"boquilla {v['boquilla']}°   cama {v['cama']}°", letra(14), C.LINEA)
+                p.texto(152, y + 98, t("boquilla {}°   cama {}°").format(v["boquilla"], v["cama"]), letra(14), C.LINEA)
             continue
         if v["capas"]:  # altura impresa
             p.linea((135, y + 12, 135, y + 104), C.EJE, .8)
@@ -432,7 +428,7 @@ def pagina_impresoras(p, d, datos):
         p.texto(152, y + 43, recortar(v["archivo"], letra(14), 190), letra(14), C.LINEA)
         p.texto(424 if i == 0 else 465, y + 36, f"{v['pct']}%", titulo(32), C.TEXTO, "rs")
         p.barra(152, y + 50, 313, 11, v["pct"], color)
-        izq = v["estado"] if v["activa"] and v["estado"] != "imprimiendo" else f"capa {v['capa']} de {v['capas']}" if v["capas"] else ""
+        izq = t(v["estado"]) if v["activa"] and v["estado"] != "imprimiendo" else t("capa {} de {}").format(v["capa"], v["capas"]) if v["capas"] else ""
         if v["activa"]:
             izq = izq.capitalize()
         chica = letra(14, 600 if color == C.AMBAR else 500)
@@ -440,15 +436,15 @@ def pagina_impresoras(p, d, datos):
         if v["activa"] and v["falta"] > 0:
             if x < 440:
                 p.cota(x, y + 70, 465, y + 70)
-            fin = f"faltan {lapso(v['falta'])}"
-            largo = fin + ("" if v["codigo"] == "PAUSE" else f", termina {cuando_termina(v)}")
+            fin = t("faltan {}").format(lapso(v["falta"]))
+            largo = fin if v["codigo"] == "PAUSE" else t("{}, termina {}").format(fin, cuando_termina(v))
             if ancho(largo, letra(15, 600)) + ancho(izq, chica) + 16 <= 313:
                 fin = largo
             p.texto(465, y + 88, fin, letra(15, 600), C.TEXTO, "rs")
         elif not v["activa"]:
-            p.texto(465, y + 88, v["estado"].capitalize(), titulo(18), color, "rs")
-        p.texto(152, y + 88, izq, chica, color if izq.lower() == v["estado"].lower() else C.LINEA)
-        p.texto(152, y + 106, f"boquilla {v['boquilla']}°   cama {v['cama']}°", letra(13), C.LINEA)
+            p.texto(465, y + 88, t(v["estado"]).capitalize(), titulo(18), color, "rs")
+        p.texto(152, y + 88, izq, chica, color if izq.lower() == t(v["estado"]).lower() else C.LINEA)
+        p.texto(152, y + 106, t("boquilla {}°   cama {}°").format(v["boquilla"], v["cama"]), letra(13), C.LINEA)
 
 
 def pagina_juego(p, d, datos):
@@ -456,13 +452,13 @@ def pagina_juego(p, d, datos):
     j = d["juego"]
     if not j:
         p.zonas((5, 5, 475, PIE))
-        p.texto(240, 125, "No hay ningún juego abierto", titulo(20), C.TEXTO, "ms")
+        p.texto(240, 125, t("No hay ningún juego abierto"), titulo(20), C.TEXTO, "ms")
         return
     p.zonas((5, 5, 196, 150), (196, 5, 475, 150), (5, 150, 475, PIE))
     n = "--" if j["fps"] is None else f"{j['fps']:.0f}"
     p.texto(100, 92, n, entra(n, 92, 178), C.TEXTO, "ms")
-    p.texto(100, 116, "FPS" if j["fps"] is not None else "en pausa o cargando", titulo(17), C.ACENTO, "ms")
-    p.texto(100, 139, f"1% más lento {j['bajo']:.0f}", letra(14), C.LINEA, "ms")
+    p.texto(100, 116, "FPS" if j["fps"] is not None else t("en pausa o cargando"), titulo(17), C.ACENTO, "ms")
+    p.texto(100, 139, t("1% más lento {}").format(f"{j['bajo']:.0f}"), letra(14), C.LINEA, "ms")
     # FPS del último minuto, con la escala a la derecha
     tope = max(60, *j["hist"]) * 1.1
     paso = next(q for q in (30, 60, 120, 240, 480, 960, 10 ** 6) if tope / q <= 3.2)
@@ -476,18 +472,18 @@ def pagina_juego(p, d, datos):
     gib = 1024 ** 3
     usada, total = d["vram"] if len(d["vram"]) == 2 else (None, None)
     ram = d["ram"].total - d["ram"].available
-    filas = (("GPU", d["gpu"], "  ".join(t for t in (f"{j['gpu_w']:.0f} W" if j["gpu_w"] else "",
-                                              f"{j['gpu_mhz'] / 1000:.1f} GHz" if j["gpu_mhz"] else "") if t), d["gpu_t"]),
+    filas = (("GPU", d["gpu"], "  ".join(q for q in (f"{j['gpu_w']:.0f} W" if j["gpu_w"] else "",
+                                              f"{j['gpu_mhz'] / 1000:.1f} GHz" if j["gpu_mhz"] else "") if q), d["gpu_t"]),
              ("CPU", d["cpu"], f"{j['cpu_mhz'] / 1000:.1f} GHz" if j["cpu_mhz"] else "", d["cpu_t"]),
-             ("VRAM", 100 * usada / total if usada is not None and total else None, f"{usada / gib:.1f} de {total / gib:.0f} GB" if usada is not None and total else "", None),
-             ("RAM", d["ram"].percent, f"{ram / gib:.1f} de {d['ram'].total / gib:.0f} GB", None))
-    for i, (nombre, pct, dato, t) in enumerate(filas):
+             ("VRAM", 100 * usada / total if usada is not None and total else None, t("{} de {} GB").format(f"{usada / gib:.1f}", f"{total / gib:.0f}") if usada is not None and total else "", None),
+             ("RAM", d["ram"].percent, t("{} de {} GB").format(f"{ram / gib:.1f}", f"{d['ram'].total / gib:.0f}"), None))
+    for i, (nombre, pct, dato, grados) in enumerate(filas):
         y = 27 + i * 34
         fin = 429 if i == 0 else 467  # deja libre el botón de girar
         p.texto(206, y, nombre, titulo(16))
         p.texto(296, y, "--" if pct is None else f"{pct:.0f}%", titulo(17), C.TEXTO, "rs")
-        if t is not None:
-            p.texto(fin, y, f"{t:.0f} °C", letra(14, 600), alerta(t, 75, 88, C.TEXTO), "rs")
+        if grados is not None:
+            p.texto(fin, y, f"{grados:.0f} °C", letra(14, 600), alerta(grados, 75, 88, C.TEXTO), "rs")
             fin -= 48
         while ancho(dato, letra(14)) > fin - 304:  # si no entra todo, lo primero
             dato = dato.rpartition("  ")[0]
@@ -495,7 +491,7 @@ def pagina_juego(p, d, datos):
         # la GPU al máximo es lo normal jugando; en memoria sí conviene avisar
         p.barra(206, y + 6, 261, 9, pct or 0, alerta(pct, 85, 95) if i > 1 else C.ACENTO)
     return [(87, datetime.now().strftime("%H:%M"), titulo(20), C.TEXTO), (230, j["nombre"], titulo(16), C.TEXTO),
-            (0, "jugando " + lapso(time.time() - j["desde"]), letra(14), C.LINEA)]
+            (0, t("jugando {}").format(lapso(time.time() - j["desde"])), letra(14), C.LINEA)]
 
 
 # botones de la página de música: (acción, x0, x1)
@@ -522,19 +518,19 @@ def pagina_musica(p, d, datos):
         p.circulo(69, 69, 4, None)
     y = 34
     if hay:
-        nombre = legible(m["titulo"]) or "Sin título"
+        nombre = legible(m["titulo"]) or t("Sin título")
         lineas = partir(nombre, titulo(21), 288)
         if len(lineas) > 2:
             lineas = [lineas[0], recortar(" ".join(lineas[1:]), titulo(21), 288)]
-        for t in lineas:
-            p.texto(138, y, t, titulo(21))
+        for renglon in lineas:
+            p.texto(138, y, renglon, titulo(21))
             y += 25
         if legible(m["artista"]):
             p.texto(138, y, recortar(legible(m["artista"]), letra(16), 326), letra(16), C.LINEA)
-        p.texto(138, 122, recortar(legible(m["programa"]), letra(14), 230) + ("" if m["suena"] else ", en pausa"), letra(14), C.ACENTO if m["suena"] else C.LINEA)
+        p.texto(138, 122, ("{}" if m["suena"] else t("{}, en pausa")).format(recortar(legible(m["programa"]), letra(14), 230)), letra(14), C.ACENTO if m["suena"] else C.LINEA)
     else:
-        p.texto(138, y, "No hay nada sonando", titulo(21))
-        p.texto(138, y + 24, "Poné música o un video en la PC", letra(15), C.LINEA)
+        p.texto(138, y, t("No hay nada sonando"), titulo(21))
+        p.texto(138, y + 24, t("Poné música o un video en la PC"), letra(15), C.LINEA)
     if m["largo"] and m["pos"] is not None:
         p.texto(14, 147, minutos(m["pos"]), entra(minutos(m["pos"]), 14, 46, letra))
         p.texto(466, 147, minutos(m["largo"]), entra(minutos(m["largo"]), 14, 46, letra), C.LINEA, "rs")
@@ -595,14 +591,14 @@ def lugar_boton(i):
 
 def pagina_botones(p, d, datos):
     p.zonas((5, 5, 475, PIE))
-    p.texto(14, 29, "Abrir en la PC", titulo(19))
+    p.texto(14, 29, t("Abrir en la PC"), titulo(19))
     # columna para pasar de página; "seguir" ocupa donde se suele tocar
     p.boton(392, 44, 466, 172, C.LINEA, C.LINEA)
     p.linea((420, 78, 440, 100, 420, 122), C.BASE, 6)
-    p.texto(429, 156, "seguir", titulo(17), C.BASE, "ms")
+    p.texto(429, 156, t("seguir"), titulo(17), C.BASE, "ms")
     p.boton(392, 180, 466, 232, None, C.BOTON if p.f == "bloques" else None)
     p.linea((433, 188, 424, 198, 433, 208), C.TEXTO, 3.5)
-    p.texto(429, 226, "volver", titulo(14), C.TEXTO, "ms")
+    p.texto(429, 226, t("volver"), titulo(14), C.TEXTO, "ms")
     for i, boton in enumerate(CFG["botones"]):
         if not boton:
             continue
@@ -611,6 +607,7 @@ def pagina_botones(p, d, datos):
         estado = datos.botones.estado(archivo)
         falla = estado.startswith("no")
         color = C.AMBAR if falla else C.ACENTO if estado else C.LINEA
+        estado = t(estado)
         p.boton(x0, y0, x1, y1, color, None, 2.2 if estado else 1.2)
         cx = (x0 + x1) / 2
         im = icono_programa(archivo, 48 * 4)
@@ -671,10 +668,10 @@ def dibujar(d, datos, pagina=0, boton=False):
     celdas = hacer(p, d, datos)  # la página puede traer su propio rótulo
     n, v = datetime.now(), vuelta(d)
     cual = v.index(pagina) + 1 if pagina in v else 1
-    lamina = (0, f"{'lámina' if C.formato == 'plano' else 'página'} {cual} de {len(v)}", letra(14), C.LINEA)
+    lamina = (0, t("lámina {} de {}" if C.formato == "plano" else "página {} de {}").format(cual, len(v)), letra(14), C.LINEA)
     if not celdas:
-        celdas = [(87, n.strftime("%H:%M"), titulo(20), C.TEXTO), (158, nombre, titulo(16), C.TEXTO),
-                  (110, f"{DIAS[n.weekday()]} {n.day} · {n.month} · {n.year}", entra("mar 30 · 12 · 2026", 14, 98, letra), C.LINEA), lamina]
+        celdas = [(87, n.strftime("%H:%M"), titulo(20), C.TEXTO), (158, t(nombre), titulo(16), C.TEXTO),
+                  (110, fecha_corta(n), entra(fecha_corta(datetime(2026, 12, 30)), 14, 98, letra), C.LINEA), lamina]
     elif hacer is pagina_reloj:
         celdas.append(lamina)
     p.rotulo(celdas)

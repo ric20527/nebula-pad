@@ -10,8 +10,10 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from nebula_idioma import DIAS, MESES, fecha_larga, textos
+
 W, H, S = 480, 272, 4
-VERSION = 1  # subirla si cambia el contenido de nebula_dibujos.zip
+VERSION = 2  # subirla si cambia el contenido de nebula_dibujos.zip
 UBUNTU = "/usr/share/fonts/truetype/ubuntu/UbuntuSans[wdth,wght].ttf"
 MONO = "/usr/share/fonts/truetype/ubuntu/UbuntuSansMono[wght].ttf"
 MONO_ANGOSTA = "/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf"
@@ -568,7 +570,7 @@ def icono(tipo, dia):
 
 # --- reloj: la misma lámina en la PC y en el Pad ---
 def letras_reloj():
-    return dict(hora=entra("00:00", 112, 262), fecha=entra("miércoles 30 de setiembre", 21, 268), temp=entra("-10°", 46, 88),
+    return dict(hora=entra("00:00", 112, 262), fecha=entra(fecha_larga(DIAS.index("miércoles"), 30, MESES.index("setiembre") + 1), 21, 268), temp=entra("-10°", 46, 88),
                 medio=titulo(16), chico=letra(14))
 
 
@@ -584,7 +586,7 @@ def fondo_reloj(p):
 
 def identidad(cfg):
     """Cambia si hay que volver a mandarle los dibujos al Pad."""
-    v = [VERSION, cfg["tema"], cfg["formato"], cfg["brillo"], colores(cfg["tema"], cfg["formato"], cfg["propio"])]
+    v = [VERSION, textos(cfg["idioma"]), cfg["tema"], cfg["formato"], cfg["brillo"], colores(cfg["tema"], cfg["formato"], cfg["propio"])]
     return hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -603,7 +605,7 @@ def generar(destino, cfg):
         for tipo in sorted({t for _, t in CODIGOS.values()}):
             for dia in (True, False):
                 png(f"{tipo}_{int(dia)}", icono(tipo, dia).reduce(S))
-        indice = dict(id=identidad(cfg), brillo=cfg["brillo"], colores={k: getattr(C, k) for k in ("TEXTO", "LINEA", "ACENTO", "PIE_TEXTO", "PIE_LINEA")}, tam={})
+        indice = dict(id=identidad(cfg), textos=textos(cfg["idioma"]), brillo=cfg["brillo"], colores={k: getattr(C, k) for k in ("TEXTO", "LINEA", "ACENTO", "PIE_TEXTO", "PIE_LINEA")}, tam={})
         normales = "".join(map(chr, range(32, 127))) + "áéíóúñüÁÉÍÓÚÑ°·…"
         for nombre, f in letras_reloj().items():
             tam = math.ceil(f.size / S)
