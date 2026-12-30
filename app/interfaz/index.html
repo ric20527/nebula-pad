@@ -16,6 +16,7 @@
   <button data-ir="datos"><svg viewBox="0 0 24 24"><path d="M4 17a8.5 8.5 0 1 1 16 0"/><path d="m12 14 4-5"/></svg>Estadísticas</button>
   <button data-ir="botones"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>Botones</button>
   <button data-ir="brillo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>Brillo</button>
+  <button data-ir="pad"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/><circle cx="12" cy="10.5" r="2"/></svg>Pad y avisos</button>
   <div class="estado"><span id="estado" role="status">Buscando el Pad</span><button id="encender" hidden>Encender el panel</button></div>
 </nav>
 
@@ -35,9 +36,19 @@
 
   <section id="pantallas" hidden>
     <h1>Pantallas</h1>
-    <p>Se recorren en este orden al tocar el Pad. Arrastralas para moverlas.</p>
+    <p>Se recorren en este orden al tocar o deslizar el Pad. Arrastralas para moverlas.</p>
     <ol id="paginas" class="lista"></ol>
     <label class="interruptor suelto"><input type="checkbox" id="juego"><span></span>Pasar a la pantalla de juego cuando abrís uno</label>
+    <h2>Auto-rotación</h2>
+    <div class="trio">
+      <label>Cambiar de pantalla cada<select id="rotacion"></select></label>
+    </div>
+    <h2>Pomodoro (minutos)</h2>
+    <div class="trio">
+      <label>Trabajo<input type="number" id="pomo-trabajo" min="1" max="180"></label>
+      <label>Descanso<input type="number" id="pomo-descanso" min="1" max="180"></label>
+      <label>Descanso largo<input type="number" id="pomo-largo" min="1" max="180"></label>
+    </div>
   </section>
 
   <section id="datos" hidden>
@@ -59,11 +70,35 @@
   <section id="botones" hidden>
     <h1>Botones</h1>
     <p>Tocá uno para cambiarlo, o arrastralo para cambiarlo de lugar.</p>
+    <div class="pestanas" id="hojas-botones" role="tablist">
+      <button role="tab" data-hoja="0" aria-selected="true">Hoja 1</button>
+      <button role="tab" data-hoja="1" aria-selected="false">Hoja 2</button>
+    </div>
     <div id="huecos"></div>
     <div id="editor" hidden>
       <div class="fila"><label class="ancho">Nombre en el Pad<input type="text" id="nombre" maxlength="40" spellcheck="false"></label><button id="quitar">Quitar</button></div>
-      <label class="ancho">Programa<input type="search" id="buscar" placeholder="Buscar programa" spellcheck="false"></label>
-      <div id="programas"></div>
+      <div class="pestanas" id="tipos-boton" role="tablist">
+        <button role="tab" data-tipo="app" aria-selected="true">Programa</button>
+        <button role="tab" data-tipo="accion" aria-selected="false">Acción</button>
+        <button role="tab" data-tipo="comando" aria-selected="false">Comando</button>
+        <button role="tab" data-tipo="webhook" aria-selected="false">Webhook</button>
+      </div>
+      <div id="panel-app">
+        <label class="ancho">Programa<input type="search" id="buscar" placeholder="Buscar programa" spellcheck="false"></label>
+        <div id="programas"></div>
+      </div>
+      <div id="panel-accion" hidden>
+        <div id="acciones-lista"></div>
+      </div>
+      <div id="panel-comando" hidden>
+        <label class="ancho">Comando en la PC<input type="text" id="btn-comando" maxlength="500" placeholder="Ej: notify-send Hola" spellcheck="false"></label>
+      </div>
+      <div id="panel-webhook" hidden>
+        <div class="fila">
+          <label class="ancho">URL<input type="text" id="btn-url" maxlength="500" placeholder="http://192.168.1.10:8123/api/webhook/..." spellcheck="false"></label>
+          <label>Método<select id="btn-metodo"><option value="POST">POST</option><option value="GET">GET</option></select></label>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -81,11 +116,44 @@
       <label>Hasta<select data-hora="despierta"></select></label>
     </div>
   </section>
+
+  <section id="pad" hidden>
+    <h1>Pad y avisos</h1>
+    <h2>Conexión y encendido remoto (Wake-on-LAN)</h2>
+    <div class="trio">
+      <label>IP del Pad<input type="text" id="pad-ip" maxlength="64" spellcheck="false"></label>
+      <label>MAC de esta PC<input type="text" id="pad-mac" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF" spellcheck="false"></label>
+    </div>
+    <div class="fila suelta">
+      <button id="detectar-mac">Detectar MAC de esta PC</button>
+      <p>Si ponés la MAC, el reloj del Pad muestra un botón para encender la PC.</p>
+    </div>
+    <h2>Ciudad y clima</h2>
+    <div class="fila">
+      <label class="ancho">Buscar ciudad<input type="search" id="buscar-ciudad" placeholder="Escribí una ciudad" spellcheck="false"></label>
+      <button id="btn-buscar-ciudad">Buscar</button>
+    </div>
+    <div id="ciudades" class="sugerencias" hidden></div>
+    <div class="trio suelta">
+      <label>Ciudad<input type="text" id="pad-ciudad" maxlength="60"></label>
+      <label>Latitud<input type="number" id="pad-lat" step="0.001" min="-90" max="90"></label>
+      <label>Longitud<input type="number" id="pad-lon" step="0.001" min="-180" max="180"></label>
+    </div>
+    <h2>Avisos y calendario</h2>
+    <label class="interruptor suelto"><input type="checkbox" id="avisos-escritorio"><span></span>Mostrar notificaciones del escritorio en el Pad</label>
+    <div class="fila suelta">
+      <label class="ancho">Calendario local (.ics o carpeta)<input type="text" id="calendario-ruta" maxlength="300" placeholder="Vacío: detecta GNOME / Evolution automáticamente" spellcheck="false"></label>
+    </div>
+    <div class="fila suelta">
+      <button id="probar-aviso">Enviar aviso de prueba al Pad</button>
+    </div>
+  </section>
 </main>
 
 <aside>
   <div class="pad"><img id="vista" alt="Vista previa del Pad" width="480" height="272" draggable="false"></div>
   <div class="paginador"><button id="antes" aria-label="Pantalla anterior">‹</button><span id="cual"></span><button id="despues" aria-label="Pantalla siguiente">›</button></div>
+  <div class="fila centro"><button id="mostrar-pad" class="chico">Ver esta pantalla en el Pad</button></div>
   <p class="nota">Con datos de ejemplo.</p>
   <div class="acciones">
     <p id="aviso" role="status"></p>

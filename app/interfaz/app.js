@@ -5,8 +5,19 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const copia = (v) => JSON.parse(JSON.stringify(v));
 
-const INDICADORES = { cpu: "Procesador", gpu: "Placa de video", ram: "Memoria RAM", vram: "Memoria de video", cpu_t: "Temperatura del procesador", gpu_t: "Temperatura de la placa", disco: "Disco del sistema" };
-const BLOQUES = { red: "Red", discos: "Discos", curvas: "Uso de CPU y GPU", programas: "Programas que más usan", nada: "Vacío" };
+const INDICADORES = {
+  cpu: "Procesador", gpu: "Placa de video", ram: "Memoria RAM", vram: "Memoria de video",
+  cpu_t: "Temperatura del procesador", gpu_t: "Temperatura de la placa", gpu_w: "Consumo de la placa",
+  fan: "Ventiladores", disco: "Disco del sistema",
+};
+const BLOQUES = {
+  red: "Red", discos: "Discos", curvas: "Uso de CPU y GPU",
+  programas: "Programas que más usan", calendario: "Próximos eventos", nada: "Vacío",
+};
+const ROTACIONES = [
+  [0, "Apagada"], [10, "{} segundos", 10], [15, "{} segundos", 15],
+  [30, "{} segundos", 30], [60, "1 minuto"], [120, "{} minutos", 2], [300, "{} minutos", 5],
+];
 
 /* --- idioma: en el código los textos están en español --- */
 let idioma = "es";
@@ -19,7 +30,7 @@ for (const n of $$("body *")) {
 
 let info, guardada, c;          // lo que ofrece el panel, lo aplicado y lo que se está editando
 let orden = [];                 // todas las pantallas, también las apagadas
-let pagina = "computadora", seccion = "apariencia", hueco = null, programas = null;
+let pagina = "computadora", seccion = "apariencia", hueco = null, hojaBotones = 0, tipoBoton = "app", programas = null;
 
 function nodo(tipo, clase, texto) {
   const n = document.createElement(tipo);
@@ -46,7 +57,7 @@ function redibujar() {
   const base = { ...c, paginas: guardada.paginas };
   if (seccion === "apariencia") {
     for (const f of info.formatos) cola.push(["formatos", f.id, { ...base, ...conFormato(f) }]);
-    for (const t of [...info.temas, { id: "propio" }]) cola.push(["temas", t.id, { ...base, tema: t.id }]);
+    for (const tm of [...info.temas, { id: "propio" }]) cola.push(["temas", tm.id, { ...base, tema: tm.id }]);
   }
   trabajar();
 }
@@ -58,7 +69,7 @@ async function trabajar() {
     while (falta || cola.length) {
       if (falta) {
         falta = false;
-        $("#vista").src = await pedir("vista", { config: c, pagina });
+        $("#vista").src = await pedir("vista", { config: c, pagina, hoja: hojaBotones });
         continue;
       }
       const [grupo, id, config] = cola.shift();
@@ -68,7 +79,7 @@ async function trabajar() {
         hechas.set(clave, await pedir("miniatura", { config, pagina: "computadora" }));
       }
       const im = $(`#${grupo} [data-id="${id}"] img`);
-      if (im.src !== hechas.get(clave)) im.src = hechas.get(clave);
+      if (im && im.src !== hechas.get(clave)) im.src = hechas.get(clave);
     }
   } catch (e) {
     avisar(t("No pude dibujar la vista previa. {}", e), true);
@@ -122,14 +133,13 @@ function ir(s) {
   for (const x of $$("main section")) x.hidden = x.id !== s;
   for (const b of $$("[data-ir]")) b.dataset.ir === s ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   $("main").scrollTop = 0;
-  const muestra = { datos: "computadora", botones: "botones" }[s];
+  const muestra = { datos: "computadora", botones: "botones", pad: "reloj" }[s];
   if (muestra && visibles().includes(muestra)) pagina = muestra;
   if (s === "botones") cargarProgramas();
   cambio();
 }
 
 /* --- apariencia --- */
-/** Algunos formatos traen sus colores; si ya está elegido, se respetan los que haya. */
 const conFormato = (f) => ({ formato: f.id, tema: f.tema && c.formato !== f.id ? f.tema : c.tema });
 
 function tarjetas(id, lista, campo) {
@@ -180,7 +190,7 @@ function arrastrable(el, alSoltar) {
       el.style.transform = el.style.pointerEvents = "";
       if (!moviendo) return;
       addEventListener("click", (q) => { q.stopPropagation(); q.preventDefault(); }, { capture: true, once: true });
-      setTimeout(() => dispatchEvent(new MouseEvent("click")), 0); // si el navegador no manda el clic, se gasta igual
+      setTimeout(() => dispatchEvent(new MouseEvent("click")), 0);
       if (destino && ev.type === "pointerup") alSoltar(Number(el.dataset.i), Number(destino.dataset.i));
     };
     addEventListener("pointermove", mover);
@@ -207,7 +217,7 @@ function pintarPaginas() {
     q.type = "checkbox";
     q.checked = puesta;
     q.setAttribute("aria-label", t("Mostrar {}", nombre));
-    q.disabled = puesta && c.paginas.length === 1; // tiene que quedar una
+    q.disabled = puesta && c.paginas.length === 1;
     q.onchange = () => {
       c.paginas = orden.filter((p) => p === id ? q.checked : c.paginas.includes(p));
       if (q.checked) pagina = id;
@@ -229,7 +239,7 @@ function pintarPaginas() {
   }));
 }
 
-/* --- botones --- */
+/* --- botones (2 hojas de 6 + 4 tipos) --- */
 const iconos = new Map();
 function icono(acceso, nombre) {
   const caja = nodo("div", "icono letra", nombre[0]);
@@ -245,13 +255,33 @@ function icono(acceso, nombre) {
   return caja;
 }
 
+const SIMBOLOS = {
+  micro: "🎙", salida: "🔊", bloquear: "🔒", suspender: "🌙", captura: "📷", nomolestar: "🔕", tema_pc: "◐",
+  comando: ">_", webhook: "⚡",
+};
+
+function iconoBoton(b) {
+  if ((b.tipo || "app") === "app") return icono(b.acceso, b.nombre);
+  const s = b.tipo === "accion" ? SIMBOLOS[b.accion] : SIMBOLOS[b.tipo];
+  return nodo("div", "icono letra", s || b.nombre[0]);
+}
+
 function pintarHuecos() {
-  $("#huecos").replaceChildren(...c.botones.map((b, i) => {
+  const base = hojaBotones * 6;
+  for (const tab of $$("#hojas-botones button")) tab.setAttribute("aria-selected", Number(tab.dataset.hoja) === hojaBotones);
+  $("#huecos").replaceChildren(...c.botones.slice(base, base + 6).map((b, rel) => {
+    const idx = base + rel;
     const n = nodo("button", b ? "hueco" : "hueco vacio");
-    n.dataset.i = i;
-    n.setAttribute("aria-pressed", hueco === i);
-    b ? n.append(icono(b.acceso, b.nombre), nodo("span", "", b.nombre)) : n.append(nodo("span", "", t("Agregar")));
-    n.onclick = () => { hueco = i; $("#buscar").value = ""; pintarHuecos(); editar(); };
+    n.dataset.i = idx;
+    n.setAttribute("aria-pressed", hueco === idx);
+    b ? n.append(iconoBoton(b), nodo("span", "", b.nombre)) : n.append(nodo("span", "", t("Agregar")));
+    n.onclick = () => {
+      hueco = idx;
+      tipoBoton = c.botones[idx]?.tipo || "app";
+      $("#buscar").value = "";
+      pintarHuecos();
+      editar();
+    };
     if (b) arrastrable(n, (x, y) => {
       [c.botones[x], c.botones[y]] = [c.botones[y], c.botones[x]];
       hueco = null;
@@ -263,12 +293,37 @@ function pintarHuecos() {
   }));
 }
 
+function mostrarTipoBoton() {
+  for (const tab of $$("#tipos-boton button")) tab.setAttribute("aria-selected", tab.dataset.tipo === tipoBoton);
+  for (const k of ["app", "accion", "comando", "webhook"]) $("#panel-" + k).hidden = k !== tipoBoton;
+}
+
+function pintarAcciones() {
+  const b = hueco !== null ? c.botones[hueco] : null;
+  $("#acciones-lista").replaceChildren(...(info.acciones || []).map((a) => {
+    const n = nodo("button", "", `${SIMBOLOS[a.id] || ""} ${a.nombre}`.trim());
+    n.setAttribute("aria-pressed", b?.tipo === "accion" && b.accion === a.id);
+    n.onclick = () => {
+      c.botones[hueco] = { tipo: "accion", accion: a.id, nombre: a.nombre.slice(0, 40) };
+      pintarHuecos();
+      editar();
+      cambio();
+    };
+    return n;
+  }));
+}
+
 function editar() {
   $("#editor").hidden = hueco === null;
   if (hueco === null) return;
   const b = c.botones[hueco];
   $("#nombre").value = b ? b.nombre : "";
   $("#nombre").disabled = $("#quitar").disabled = !b;
+  $("#btn-comando").value = b?.tipo === "comando" ? b.comando : "";
+  $("#btn-url").value = b?.tipo === "webhook" ? b.url : "";
+  $("#btn-metodo").value = b?.tipo === "webhook" ? (b.metodo || "POST") : "POST";
+  mostrarTipoBoton();
+  pintarAcciones();
   pintarProgramas();
 }
 
@@ -297,9 +352,9 @@ function pintarProgramas() {
   $("#programas").replaceChildren(...hay.map((p) => {
     const n = nodo("button");
     n.dataset.acceso = p.acceso;
-    n.setAttribute("aria-pressed", c.botones[hueco]?.acceso === p.acceso);
+    n.setAttribute("aria-pressed", (c.botones[hueco]?.tipo || "app") === "app" && c.botones[hueco]?.acceso === p.acceso);
     n.append(nodo("div", "icono"), nodo("span", "", p.nombre));
-    n.onclick = () => { c.botones[hueco] = { acceso: p.acceso, nombre: p.nombre.slice(0, 40) }; pintarHuecos(); editar(); cambio(); };
+    n.onclick = () => { c.botones[hueco] = { tipo: "app", acceso: p.acceso, nombre: p.nombre.slice(0, 40) }; pintarHuecos(); editar(); cambio(); };
     alVer.observe(n);
     return n;
   }));
@@ -314,7 +369,7 @@ function opciones(sel, lista) {
 async function mostrarTodo() {
   if (c.idioma !== info.idioma) {
     const nuevo = await pedir("info", { idioma: c.idioma });
-    if (nuevo.idioma !== c.idioma) return; // mientras tanto se eligió otro
+    if (nuevo.idioma !== c.idioma) return;
     info = nuevo;
     traducir();
   }
@@ -325,6 +380,17 @@ async function mostrarTodo() {
   pintarHuecos();
   editar();
   $("#juego").checked = c.juego;
+  $("#rotacion").value = String(c.rotacion || 0);
+  $("#pomo-trabajo").value = c.pomodoro.trabajo;
+  $("#pomo-descanso").value = c.pomodoro.descanso;
+  $("#pomo-largo").value = c.pomodoro.largo;
+  $("#pad-ip").value = c.pad.ip;
+  $("#pad-mac").value = c.pad.mac;
+  $("#pad-ciudad").value = c.pad.ciudad;
+  $("#pad-lat").value = c.pad.lat;
+  $("#pad-lon").value = c.pad.lon;
+  $("#avisos-escritorio").checked = c.avisos_escritorio;
+  $("#calendario-ruta").value = c.calendario;
   for (const s of $$("[data-ind]")) s.value = c.indicadores[s.dataset.ind];
   for (const s of $$("[data-bloque]")) s.value = c[s.dataset.bloque];
   for (const s of $$("[data-hora]")) s.value = c.brillo[s.dataset.hora];
@@ -364,7 +430,28 @@ function traducir() {
   tarjetas("#temas", [...info.temas, { id: "propio", nombre: t("A tu gusto") }], "tema");
   for (const s of $$("[data-ind]")) opciones(s, Object.entries(INDICADORES).map(([k, x]) => [k, t(x)]));
   for (const s of $$("[data-bloque]")) opciones(s, Object.entries(BLOQUES).map(([k, x]) => [k, t(x)]));
+  opciones($("#rotacion"), ROTACIONES.map(([v, txt, n]) => [String(v), t(txt, n ?? "")]));
   verEstado();
+}
+
+function guardarCampoBotonEspecial() {
+  if (hueco === null) return;
+  const actual = c.botones[hueco];
+  if (tipoBoton === "comando") {
+    const cmd = $("#btn-comando").value.trim();
+    if (!cmd) return;
+    const nom = (actual?.nombre || cmd.split(/\s+/)[0]).slice(0, 40);
+    c.botones[hueco] = { tipo: "comando", comando: cmd, nombre: nom };
+  } else if (tipoBoton === "webhook") {
+    const url = $("#btn-url").value.trim();
+    if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+    const nom = (actual?.nombre || "Webhook").slice(0, 40);
+    c.botones[hueco] = { tipo: "webhook", url, metodo: $("#btn-metodo").value, nombre: nom };
+  }
+  $("#nombre").value = c.botones[hueco].nombre;
+  $("#nombre").disabled = $("#quitar").disabled = false;
+  pintarHuecos();
+  cambio();
 }
 
 async function empezar() {
@@ -377,14 +464,95 @@ async function empezar() {
   for (const s of $$("[data-brillo]")) s.oninput = () => { c.brillo[s.dataset.brillo] = Number(s.value); s.nextElementSibling.value = s.value + " %"; cambio(); };
   for (const k of ["fondo", "acento"]) $("#" + k).oninput = (e) => { c.propio[k] = e.target.value; cambio(); };
   $("#juego").onchange = (e) => { c.juego = e.target.checked; cambio(); };
+  $("#rotacion").onchange = (e) => { c.rotacion = Number(e.target.value); cambio(); };
+  for (const [id, k] of [["#pomo-trabajo", "trabajo"], ["#pomo-descanso", "descanso"], ["#pomo-largo", "largo"]]) {
+    $(id).oninput = (e) => {
+      const n = Math.max(1, Math.min(180, Number(e.target.value) || 1));
+      c.pomodoro[k] = n;
+      cambio();
+    };
+  }
+  for (const tab of $$("#hojas-botones button")) {
+    tab.onclick = () => {
+      hojaBotones = Number(tab.dataset.hoja);
+      hueco = null;
+      pintarHuecos();
+      editar();
+      redibujar();
+    };
+  }
+  for (const tab of $$("#tipos-boton button")) {
+    tab.onclick = () => {
+      tipoBoton = tab.dataset.tipo;
+      mostrarTipoBoton();
+    };
+  }
+  $("#btn-comando").oninput = guardarCampoBotonEspecial;
+  $("#btn-url").oninput = guardarCampoBotonEspecial;
+  $("#btn-metodo").onchange = guardarCampoBotonEspecial;
   $("#nombre").oninput = (e) => {
-    if (!e.target.value.trim()) return; // sin nombre queda el anterior
+    if (hueco === null || !c.botones[hueco] || !e.target.value.trim()) return;
     c.botones[hueco].nombre = e.target.value;
-    $("#huecos").children[hueco].querySelector("span").textContent = e.target.value;
+    const rel = hueco - hojaBotones * 6;
+    if (rel >= 0 && rel < 6) $("#huecos").children[rel].querySelector("span").textContent = e.target.value;
     cambio();
   };
   $("#quitar").onclick = () => { c.botones[hueco] = null; pintarHuecos(); editar(); cambio(); };
   $("#buscar").oninput = pintarProgramas;
+
+  // Pad, ciudad, WoL, avisos y calendario
+  $("#pad-ip").oninput = (e) => { c.pad.ip = e.target.value.trim(); cambio(); };
+  $("#pad-mac").oninput = (e) => { c.pad.mac = e.target.value.trim().toUpperCase(); cambio(); };
+  $("#pad-ciudad").oninput = (e) => { c.pad.ciudad = e.target.value; cambio(); };
+  $("#pad-lat").oninput = (e) => { const v = parseFloat(e.target.value); if (!Number.isNaN(v)) { c.pad.lat = v; cambio(); } };
+  $("#pad-lon").oninput = (e) => { const v = parseFloat(e.target.value); if (!Number.isNaN(v)) { c.pad.lon = v; cambio(); } };
+  $("#avisos-escritorio").onchange = (e) => { c.avisos_escritorio = e.target.checked; cambio(); };
+  $("#calendario-ruta").oninput = (e) => { c.calendario = e.target.value.trim(); cambio(); };
+  $("#detectar-mac").onclick = async () => {
+    try {
+      const mac = await pedir("detectar_mac");
+      if (mac) { c.pad.mac = mac; $("#pad-mac").value = mac; cambio(); }
+      else avisar(t("No se encontró la dirección MAC."), true);
+    } catch (e) { avisar(String(e), true); }
+  };
+  const buscarCiudad = async () => {
+    const q = $("#buscar-ciudad").value.trim();
+    if (q.length < 2) return;
+    const caja = $("#ciudades");
+    caja.hidden = false;
+    caja.replaceChildren(nodo("p", "", "…"));
+    try {
+      const lista = await pedir("buscar_ciudad", { texto: q });
+      if (!lista.length) { caja.replaceChildren(nodo("p", "", t("No se encontraron ciudades."))); return; }
+      caja.replaceChildren(...lista.map((x) => {
+        const b = nodo("button", "", `${x.detalle} (${x.lat}, ${x.lon})`);
+        b.onclick = () => {
+          c.pad.ciudad = x.ciudad;
+          c.pad.lat = x.lat;
+          c.pad.lon = x.lon;
+          $("#pad-ciudad").value = x.ciudad;
+          $("#pad-lat").value = x.lat;
+          $("#pad-lon").value = x.lon;
+          caja.hidden = true;
+          cambio();
+        };
+        return b;
+      }));
+    } catch (e) {
+      caja.replaceChildren(nodo("p", "", String(e)));
+    }
+  };
+  $("#btn-buscar-ciudad").onclick = buscarCiudad;
+  $("#buscar-ciudad").onkeydown = (e) => { if (e.key === "Enter") buscarCiudad(); };
+  $("#probar-aviso").onclick = async () => {
+    const ok = await pedir("probar_aviso", { texto: "Nebula Pad" });
+    avisar(t(ok ? "Aviso enviado al Pad." : "El panel no está activo."), !ok);
+  };
+  $("#mostrar-pad").onclick = async () => {
+    const ok = await pedir("ir_pagina", { pagina });
+    avisar(t(ok ? "Pantalla cambiada en el Pad." : "El panel no está activo."), !ok);
+  };
+
   $("#antes").onclick = () => pasar(-1);
   $("#despues").onclick = $(".pad").onclick = () => pasar(1);
   $("#deshacer").onclick = () => { c = copia(guardada); mostrarTodo(); };
