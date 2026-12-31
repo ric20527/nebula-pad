@@ -90,6 +90,8 @@ This changes how the Pad boots, and things can go wrong. Use it at your own risk
 | Show an alert from a script | `python3 nebula_avisar.py "Title" "Text"` |
 | Go back to Creality's interface | `bash nebula_instalar.sh quitar` |
 
+If a native Linux game doesn't show its FPS (Kerbal Space Program, for example), it probably uses OpenGL. In Steam, open that game's **Properties → General → Launch Options** and enter `mangohud %command%`.
+
 ## Using the Pad
 
 - Tap to go to the next screen. Swipe sideways to go forward or back.

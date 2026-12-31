@@ -88,6 +88,8 @@ Esto cambia el arranque del Pad y puede salir mal: hacelo bajo tu responsabilida
 | Mostrar un aviso desde un script | `python3 nebula_avisar.py "Título" "Texto"` |
 | Volver a la interfaz de Creality | `bash nebula_instalar.sh quitar` |
 
+Si un juego nativo de Linux no muestra los FPS (por ejemplo, Kerbal Space Program), seguramente usa OpenGL. En Steam, abrí **Propiedades → General → Parámetros de lanzamiento** de ese juego y poné `mangohud %command%`.
+
 ## Uso del Pad
 
 - Un toque pasa a la pantalla siguiente. Deslizar a los costados avanza o retrocede.
